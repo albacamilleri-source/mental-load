@@ -1909,21 +1909,24 @@ function plannerHash(view) {
   return '#meal-planner/dinners';
 }
 
-function TodayAtGlance() {
+export function TodayAtGlance({ displayOnly = false, refresh = 0 } = {}) {
   const [items, setItems] = useState([]);
   const [detailsRecipe, setDetailsRecipe] = useState(null);
+  const [status, setStatus] = useState("loading");
   const [selectedDate, setSelectedDate] = useState(() => localISODate(new Date()));
-  const date = localDate(selectedDate) || new Date();
+  const displayDate = displayOnly ? localISODate(new Date()) : selectedDate;
+  const date = localDate(displayDate) || new Date();
   const dayIndex = date.getDay() || 7;
   const day = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'][dayIndex - 1];
   const isToday = selectedDate === localISODate(new Date());
   function moveDate(amount) { setSelectedDate(current => addDays(current, amount)); }
   useEffect(() => {
     let cancelled = false;
+    setStatus("loading");
     const breakfastSlots = BREAKFAST_SLOTS.filter(slot => slot.day_name === day).map(slot => slot.day_number);
     Promise.all([
-      sb.from('breakfast_weekly_meals').select('*').eq('week_of', isoWeek(date)).eq('scheduled_for', selectedDate).order('meal_number'),
-      sb.from('kids_lunch_weekly_meals').select('*').eq('week_of', isoWeek(date)).eq('scheduled_for', selectedDate).order('meal_number'),
+      sb.from('breakfast_weekly_meals').select('*').eq('week_of', isoWeek(date)).eq('scheduled_for', displayDate).order('meal_number'),
+      sb.from('kids_lunch_weekly_meals').select('*').eq('week_of', isoWeek(date)).eq('scheduled_for', displayDate).order('meal_number'),
       sb.from('weekly_meals').select('*').eq('week_of', isoWeek(date)).eq('meal_number', dayIndex).order('meal_number'),
       sb.from('breakfast_day_pauses').select('*').eq('week_of', isoWeek(date)).eq('is_paused', true),
       sb.from('kids_lunch_day_pauses').select('*').eq('week_of', isoWeek(date)).eq('is_paused', true),
@@ -1935,14 +1938,25 @@ function TodayAtGlance() {
       const pausedBreakfastSlots = new Set((results[3].data || []).map(row => Number(row.day_number)));
       const pausedLunchDays = new Set((results[4].data || []).map(row => Number(row.day_number)));
       const pausedDinnerDays = new Set((results[5].data || []).map(row => Number(row.day_number)));
-      const breakfast = (results[0].data || []).filter(meal => meal.scheduled_for === selectedDate && breakfastSlots.includes(Number(meal.meal_number)) && !pausedBreakfastSlots.has(Number(meal.meal_number))).map(meal => ({ label: BREAKFAST_SLOTS.find(slot => slot.day_number === Number(meal.meal_number))?.audience === 'shared' ? 'Breakfast' : `Breakfast · ${BREAKFAST_SLOTS.find(slot => slot.day_number === Number(meal.meal_number))?.audience}`, title: meal.title, recipe: meal }));
+      const breakfast = (results[0].data || []).filter(meal => meal.scheduled_for === displayDate && breakfastSlots.includes(Number(meal.meal_number)) && !pausedBreakfastSlots.has(Number(meal.meal_number))).map(meal => ({ label: BREAKFAST_SLOTS.find(slot => slot.day_number === Number(meal.meal_number))?.audience === 'shared' ? 'Breakfast' : `Breakfast · ${BREAKFAST_SLOTS.find(slot => slot.day_number === Number(meal.meal_number))?.audience}`, title: meal.title, recipe: meal }));
       if (day === 'Friday') breakfast.push({ label: 'Breakfast · kids', title: 'Cereal' });
-      const lunch = pausedLunchDays.has(dayIndex) ? [] : (results[1].data || []).filter(meal => meal.scheduled_for === selectedDate && Number(meal.meal_number) === dayIndex).map(meal => ({ label: 'Kids lunch', title: meal.title, recipe: meal }));
+      const lunch = pausedLunchDays.has(dayIndex) ? [] : (results[1].data || []).filter(meal => meal.scheduled_for === displayDate && Number(meal.meal_number) === dayIndex).map(meal => ({ label: 'Kids lunch', title: meal.title, recipe: meal }));
       const dinner = pausedDinnerDays.has(dayIndex) ? [] : (results[2].data || []).filter(meal => meal.week_of === isoWeek(date) && Number(meal.meal_number) === dayIndex).map(meal => ({ label: 'Dinner', title: meal.title, recipe: meal }));
+      setStatus("ready");
       setItems([...breakfast, ...lunch, ...dinner].filter(item => item.title));
-    }).catch(() => { if (!cancelled) setItems([]); });
+    }).catch(() => { if (!cancelled) { setItems([]); setStatus("error"); } });
     return () => { cancelled = true; };
-  }, [selectedDate, day, dayIndex]);
+  }, [displayDate, day, dayIndex, refresh]);
+  if (displayOnly) return (
+    <section className="kitchen-panel">
+      <h2>Today’s meals</h2>
+      {status === "loading" && !items.length ? <p>Loading meals…</p>
+        : status === "error" ? <p>Meals are temporarily unavailable.</p>
+        : items.length ? <dl className="kitchen-meals">{items.map(({label, title}, index) => (
+          <div key={index}><dt>{label}</dt><dd>{title}</dd></div>
+        ))}</dl> : <p>No meals scheduled today.</p>}
+    </section>
+  );
   return <><section className="card todayFood"><div className="todayFoodHeader"><div><div className="plannerMonth">{day} at a glance · {formatMealDate(selectedDate, { year: 'numeric' })}</div><h2 className="sectionTitle">{isToday ? 'Today’s food' : 'Food for this date'}</h2></div><div className="dayAtGlanceControls"><button type="button" className="iconBtn" aria-label="Previous date" onClick={() => moveDate(-1)}>‹</button><input className="input" type="date" aria-label="Choose date for meal overview" value={selectedDate} onChange={event => event.target.value && setSelectedDate(event.target.value)}/><button type="button" className="iconBtn" aria-label="Next date" onClick={() => moveDate(1)}>›</button>{!isToday && <button type="button" className="btn ghost" onClick={() => setSelectedDate(localISODate(new Date()))}>Today</button>}</div></div>{items.length ? <div className="todayFoodGrid">{items.map((item, index) => item.recipe ? <button type="button" className={`todayFoodItem${item.recipe.completed_at ? ' isCompleted' : ''}`} aria-label={`View recipe: ${item.title}`} onClick={() => setDetailsRecipe(item.recipe)} key={`${item.label}-${index}`}><span>{item.label}</span><strong>{item.title}</strong></button> : <div className="todayFoodItem" key={`${item.label}-${index}`}><span>{item.label}</span><strong>{item.title}</strong></div>)}</div> : <div className="empty">Nothing is assigned for {isToday ? 'today' : 'this date'} yet.</div>}</section>{detailsRecipe && createPortal(<div className="meal-planner"><RecipeDetailsModal recipe={detailsRecipe} tags={EMPTY_TAGS} scheduledDays={EMPTY_TAGS} queuedDays={EMPTY_TAGS} busy={false} cookedBusy={false} onTagsSaved={async () => ''} onToggleCooked={async () => ''} onClose={() => setDetailsRecipe(null)} onSave={async () => ''} showCookedStatus={false} readOnly/></div>, document.body)}</>;
 }
 

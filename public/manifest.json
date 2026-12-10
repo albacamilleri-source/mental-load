@@ -2,10 +2,9 @@
   "short_name": "mental load.",
   "name": "mental load.",
   "description": "Household mental load management for Alba & Josh.",
-  "start_url": "/mental-load/",
-  "scope": "/mental-load/",
+  "start_url": "./",
+  "scope": "./",
   "display": "standalone",
-  "orientation": "portrait",
   "background_color": "#F7F4F0",
   "theme_color": "#F7F4F0",
   "icons": [

@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import { createClient } from "@supabase/supabase-js";
 import MealPlanner from "./MealPlanner";
+import KitchenDashboard from "./KitchenDashboard";
 import { loadMealPlanTasks, mealTaskKey, sundayWeekRange } from "./mealTasks";
 
 
@@ -131,6 +132,8 @@ const signInWithRedirect = () => {
     access_type:   "offline",
     prompt:        "consent",
   });
+  if (window.location.hash === "#kitchen") sessionStorage.setItem("gcal_kitchen_return", "1");
+  else sessionStorage.removeItem("gcal_kitchen_return");
   window.location.href = `https://accounts.google.com/o/oauth2/v2/auth?${params}`;
 };
 
@@ -140,7 +143,8 @@ const exchangeCodeFromURL = async () => {
   const code = params.get("code");
   if (!code) return null;
   // Clean code from URL immediately
-  window.history.replaceState(null, "", window.location.pathname);
+  window.history.replaceState(null, "", window.location.pathname + (sessionStorage.getItem("gcal_kitchen_return") ? "#kitchen" : window.location.hash));
+  sessionStorage.removeItem("gcal_kitchen_return");
   try {
     const res = await fetch(GCAL_EDGE_FN, {
       method: "POST",
@@ -3077,8 +3081,8 @@ function EditScreen({ onBack }) {
 }
 
 
-async function fetchAllCalendars(token) {
-  const res = await fetch("https://www.googleapis.com/calendar/v3/users/me/calendarList", {
+async function fetchAllCalendars(token, pageToken) {
+  const res = await fetch("https://www.googleapis.com/calendar/v3/users/me/calendarList" + (pageToken ? `?pageToken=${encodeURIComponent(pageToken)}` : ""), {
     headers: { Authorization: `Bearer ${token}` }
   });
   if (!res.ok) {
@@ -3087,7 +3091,8 @@ async function fetchAllCalendars(token) {
     throw new Error(`Calendar list failed: ${msg}`);
   }
   const data = await res.json();
-  return data.items || [];
+  const calendars = data.items || [];
+  return data.nextPageToken ? calendars.concat(await fetchAllCalendars(token, data.nextPageToken)) : calendars;
 }
 
 function useGoogleCalendar() {
@@ -3892,6 +3897,7 @@ const NAV_PRIMARY = [
 ];
 
 const NAV_MORE = [
+  { key: "kitchen", label: "Kitchen", icon: "▤" },
   { key: "meal-planner", label: "Meal Planner", icon: "♧" },
   { key: "plan",     label: "Plan",    icon: "◷", albaOnly: true },
   { key: "connect",  label: "Connect", icon: "♡", albaOnly: true },
@@ -4109,9 +4115,18 @@ export default function App() {
   return <ErrorBoundary><AppInner /></ErrorBoundary>;
 }
 
+function screenFromHash() {
+  const { hash, search } = window.location;
+  if (hash.startsWith("#meal-planner")) return "meal-planner";
+  if (hash === "#kitchen" || (new URLSearchParams(search).has("code") && sessionStorage.getItem("gcal_kitchen_return"))) {
+    return "kitchen";
+  }
+  return "today";
+}
+
 function AppInner() {
   const [who, chooseWho] = useWho();
-  const [screen, setScreen] = useState(() => window.location.hash.startsWith("#meal-planner") ? "meal-planner" : "today");
+  const [screen, setScreen] = useState(screenFromHash);
   const plannerHash = useRef(window.location.hash.startsWith("#meal-planner") ? window.location.hash : "#meal-planner");
   const updatePlannerHash = useCallback(hash => { plannerHash.current = hash; }, []);
   const [mealPlannerDirty, setMealPlannerDirty] = useState(false);
@@ -4131,14 +4146,15 @@ function AppInner() {
     setScreen(next);
     const url = new URL(window.location.href);
     if (next === "meal-planner") { url.hash = "meal-planner"; plannerHash.current = "#meal-planner"; }
-    else if (url.hash.startsWith("#meal-planner")) url.hash = "";
+    else if (next === "kitchen") url.hash = "kitchen";
+    else if (url.hash.startsWith("#meal-planner") || url.hash === "#kitchen") url.hash = "";
     window.history.replaceState(window.history.state, "", url);
     window.scrollTo(0, 0);
   };
 
   useEffect(() => {
     const onHashChange = () => {
-      const next = window.location.hash.startsWith("#meal-planner") ? "meal-planner" : "today";
+      const next = screenFromHash();
       if (screen === "meal-planner" && next !== screen && mealPlannerDirty && !window.confirm("Leave Meal Planner? Any unsaved changes will be lost.")) {
         window.history.replaceState(window.history.state, "", plannerHash.current);
         return;
@@ -4174,6 +4190,7 @@ function AppInner() {
   const PULL_THRESHOLD = 80;
 
   useEffect(() => {
+    if (screen === "kitchen") return;
     const onTouchStart = (e) => {
       if (window.scrollY === 0) pullStart.current = e.touches[0].clientY;
       else pullStart.current = null;
@@ -4201,11 +4218,19 @@ function AppInner() {
       window.removeEventListener("touchmove", onTouchMove);
       window.removeEventListener("touchend", onTouchEnd);
     };
-  }, [pullY, refreshing]);
+  }, [pullY, refreshing, screen]);
 
 
 
   if (!who) return (<><GlobalStyles /><WelcomeScreen onChoose={chooseWho} /></>);
+  if (screen === "kitchen") return (
+    <><GlobalStyles /><KitchenDashboard
+      useCalendar={useGoogleCalendar}
+      fetchCalendars={fetchAllCalendars}
+      onExit={() => navigateTo("today")}
+      onMeals={() => navigateTo("meal-planner")}
+    /></>
+  );
   if (editing) return (
     <div style={{ minHeight: "100vh", background: "var(--bg)", maxWidth: 480, margin: "0 auto" }}>
       <GlobalStyles />
