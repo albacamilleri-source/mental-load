@@ -1,0 +1,87 @@
+.kitchen-dashboard {
+  max-width: 1680px;
+  min-height: 100dvh;
+  margin: 0 auto;
+  padding: clamp(16px, 3vw, 48px);
+  color: var(--text);
+  background: var(--bg);
+}
+
+.kitchen-header, .kitchen-calendar-bar, .kitchen-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.kitchen-header { margin-bottom: 24px; }
+.kitchen-header h1 {
+  margin: 0;
+  font: 400 clamp(44px, 7vw, 96px)/1 Lora, Georgia, serif;
+  font-variant-numeric: tabular-nums;
+}
+.kitchen-header p { margin: 8px 0 0; font-size: clamp(17px, 2vw, 25px); }
+.kitchen-controls { justify-content: flex-start; }
+.kitchen-controls span { font-size: 15px; }
+.kitchen-dashboard button {
+  min-height: 44px;
+  padding: 8px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 16px;
+  cursor: pointer;
+}
+.kitchen-dashboard button[aria-pressed="true"] { background: var(--text); color: var(--bg); }
+
+.kitchen-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(250px, 1fr);
+  align-items: start;
+  gap: 18px;
+}
+.kitchen-layout.kitchen-week { grid-template-columns: minmax(0, 1fr); }
+
+.kitchen-panel {
+  min-width: 0;
+  padding: clamp(16px, 2vw, 28px);
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  background: var(--surface);
+}
+.kitchen-panel h2 { margin: 0; font: 400 clamp(23px, 2.4vw, 34px)/1.2 Lora, Georgia, serif; }
+.kitchen-panel p { margin: 12px 0 0; }
+.kitchen-calendar-bar { margin-bottom: 10px; }
+.kitchen-calendar-picker summary { cursor: pointer; min-height: 44px; padding-block: 10px; }
+.kitchen-calendar-picker > div { display: flex; flex-wrap: wrap; column-gap: 18px; }
+.kitchen-calendar-picker label { display: flex; align-items: center; gap: 6px; min-height: 44px; }
+.kitchen-calendar-picker input { width: 18px; height: 18px; }
+
+.kitchen-week .kitchen-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; }
+.kitchen-week .kitchen-day {
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.kitchen-week .kitchen-day[aria-current="date"] { background: var(--surface2); box-shadow: inset 0 3px var(--sage); }
+.kitchen-day h3 { margin: 0 0 10px; font-size: 17px; }
+.kitchen-day ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.kitchen-day li { padding: 8px 10px; border-inline-start: 4px solid var(--sage); background: var(--bg); border-radius: 7px; }
+.kitchen-day li strong, .kitchen-day li small { display: block; overflow-wrap: anywhere; }
+.kitchen-day li strong { font-size: clamp(17px, 2vw, 24px); }
+.kitchen-week .kitchen-day li strong { font-size: 16px; }
+.kitchen-day li small { font-size: 14px; color: var(--muted); }
+.kitchen-meals { margin: 8px 0 0; }
+.kitchen-meals div { padding: 10px 0; }
+.kitchen-meals div + div { border-top: 1px solid var(--border); }
+.kitchen-meals dd { margin: 4px 0 0; font-size: clamp(18px, 2vw, 24px); overflow-wrap: anywhere; }
+
+@media (max-width: 1050px) {
+  .kitchen-week .kitchen-days { grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); }
+}
+@media (max-width: 700px) {
+  .kitchen-layout { grid-template-columns: minmax(0, 1fr); }
+}
