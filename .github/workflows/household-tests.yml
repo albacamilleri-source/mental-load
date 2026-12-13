@@ -1,0 +1,36 @@
+name: Household transfer checks
+
+on:
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'supabase/functions/household-transfer/**'
+      - 'supabase/migrations/**'
+      - 'supabase/tests/**'
+      - 'package*.json'
+      - '.github/workflows/household-tests.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci
+      - run: npm test -- --watchAll=false --runInBand
+        env:
+          CI: true
+      - run: npm exec --yes --package=deno@2.9.9 -- deno test supabase/functions/household-transfer
+      - run: npm exec --yes --package=deno@2.9.9 -- deno check supabase/functions/household-transfer/index.ts
+      - run: npm ci --prefix supabase/tests
+      - run: npm test --prefix supabase/tests
+      - run: npm run build
+        env:
+          CI: false

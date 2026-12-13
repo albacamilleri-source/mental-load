@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import { createClient } from "@supabase/supabase-js";
 import MealPlanner from "./MealPlanner";
+import { HouseholdModal, HouseholdToolbar, useHouseholdTransfers } from "./HouseholdTransfer";
 import { loadMealPlanTasks, mealTaskKey, sundayWeekRange } from "./mealTasks";
 
 
@@ -1137,14 +1138,16 @@ function TodayScreen({ who }) {
     completingPlanIdsRef.current.add(task.id);
     setPlanCompletionError("");
     setTodayPlans(plans => plans.filter(plan => plan.id !== task.id));
-    const { error } = await sb.from("next_actions").update({ done: true }).eq("id", task.id);
+    const { data: updated, error } = await sb.from("next_actions").update({ done: true }).eq("id", task.id).select("id");
     if (error) {
       console.error("complete today plan error:", error.message);
       completingPlanIdsRef.current.delete(task.id);
       setTodayPlans(plans => plans.some(plan => plan.id === task.id) ? plans : [...plans, task]);
-      setPlanCompletionError("That task could not be completed. Please try again.");
+      setPlanCompletionError(error.message || "That task could not be completed. Please try again.");
       return false;
     }
+    // Another device may already have transferred and removed this active row.
+    if (!updated?.length) { completingPlanIdsRef.current.delete(task.id); return true; }
     const { error: historyError } = await sb.from("history_items").insert({ text: task.text, notes: task.notes || "", source: "next_action" });
     if (historyError) console.error("next action history error:", historyError.message);
     completingPlanIdsRef.current.delete(task.id);
@@ -1642,7 +1645,7 @@ function WeekScreen({ who }) {
 }
 
 // ─── EDITABLE TASK ROW ────────────────────────────────────────────────────────
-function EditableTaskRow({ task, onToggle, onSave, onDelete, color, badge }) {
+function EditableTaskRow({ task, onToggle, onSave, onDelete, color, badge, onMove, selecting, selected, onSelect }) {
   const [editing, setEditing] = useState(false);
   const [editText, setEditText] = useState(task.text);
   const [editNotes, setEditNotes] = useState(task.notes || "");
@@ -1742,9 +1745,10 @@ function EditableTaskRow({ task, onToggle, onSave, onDelete, color, badge }) {
           transition: swiping ? "none" : "all 0.28s cubic-bezier(0.32,0,0.24,1)",
           userSelect: "none",
         }}>
+        {selecting && <input className="household-select" type="checkbox" aria-label={`Select ${task.text} for Household`} checked={selected} onChange={onSelect} onTouchStart={event => event.stopPropagation()}/>}
         {ctxEmoji && <span style={{ fontSize: 11, width: 18, textAlign: "center", flexShrink: 0 }}>{ctxEmoji}</span>}
         <button type="button" aria-label={`Complete ${task.text}`} disabled={completing} onClick={complete} style={{ width: 18, height: 18, borderRadius: "50%", flexShrink: 0, background: completing ? "var(--border)" : color, opacity: 0.7, cursor: completing ? "default" : "pointer", transition: "all 0.18s", border: "none", padding: 0 }} />
-        <div style={{ flex: 1 }} onClick={() => !completing && setEditing(true)}>
+        <div style={{ flex: 1, minWidth: 0 }} onClick={() => !completing && setEditing(true)}>
           <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
             <span style={{ fontSize: 14, color: completing ? "var(--muted2)" : "var(--text)", textDecoration: completing ? "line-through" : "none", transition: "all 0.2s" }}>{task.text}</span>
             {overdue && !completing && <span style={{ fontSize: 9, padding: "3px 8px", borderRadius: 20, background: "#C44A4A14", color: "#A5554D", border: "1px solid #C44A4A20", fontFamily: "'DM Mono', monospace", letterSpacing: "0.04em" }}>Overdue · {task.due_date}</span>}
@@ -1752,7 +1756,10 @@ function EditableTaskRow({ task, onToggle, onSave, onDelete, color, badge }) {
           </div>
           {task.notes && !completing && <div style={{ fontSize: 11, color: "var(--muted)", lineHeight: 1.5, marginTop: 4, whiteSpace: "pre-wrap" }}>{task.notes}</div>}
         </div>
-        {!completing && <button onClick={() => setEditing(true)} style={{ background: "none", border: "none", color: "var(--muted2)", fontSize: 12, padding: "0 2px", cursor: "pointer" }}>✎</button>}
+        {!completing && <div className="household-row-actions" onTouchStart={event => event.stopPropagation()}>
+          {onMove && <button className="household-move" onClick={onMove} aria-label={`Move ${task.text} to Household`}>Move to Household</button>}
+          <button onClick={() => setEditing(true)} style={{ background: "none", border: "none", color: "var(--muted2)", fontSize: 12, padding: "0 2px", cursor: "pointer" }}>✎</button>
+        </div>}
       </div>
     </div>
   );
@@ -1768,6 +1775,12 @@ const CONTEXTS = [
 
 export function TasksScreen({ who }) {
   const [tasks, setTasks] = useState([]);
+  const [selectingHousehold, setSelectingHousehold] = useState(false);
+  const [householdSelected, setHouseholdSelected] = useState(new Set());
+  const household = useHouseholdTransfers(id => {
+    setTasks(current => current.filter(task => task.id !== id));
+    setHouseholdSelected(current => new Set([...current].filter(value => value !== id)));
+  });
   const [waiting, setWaiting] = useState([]);
   const [context, setContext] = useState("all");
   const [adding, setAdding] = useState(false);
@@ -1830,7 +1843,7 @@ export function TasksScreen({ who }) {
 
   const saveTask = async (task, newText, newContext, newDate, newNotes) => {
     const { error } = await sb.from("next_actions").update({ text: newText, notes: newNotes || "", context: newContext, due_date: newDate || null }).eq("id", task.id);
-    if (error) { console.error("saveTask error:", error.message); return; }
+    if (error) { window.alert(error.message || "Task could not be saved."); return; }
     // Update local state immediately for instant feedback
     setTasks(ts => ts.map(t => t.id === task.id ? { ...t, text: newText, notes: newNotes || "", context: newContext, due_date: newDate || null } : t));
   };
@@ -1840,12 +1853,13 @@ export function TasksScreen({ who }) {
     if (pending.action === "delete") {
       const table = pending.kind === "task" ? "next_actions" : "waiting_for";
       const { error } = await sb.from(table).delete().eq("id", pending.item.id);
-      if (error) console.error("delete error:", error.message);
+      if (error) { window.alert(error.message || "Task could not be removed."); await load(); }
       return;
     }
     if (pending.kind === "task") {
-      const { error } = await sb.from("next_actions").update({ done: true }).eq("id", pending.item.id);
-      if (error) { console.error("complete task error:", error.message); return; }
+      const { data: updated, error } = await sb.from("next_actions").update({ done: true }).eq("id", pending.item.id).select("id");
+      if (error) { window.alert(error.message || "Task could not be completed."); await load(); return; }
+      if (!updated?.length) return; // A transfer on another device is not a completion.
       const historyNotes = [pending.item.notes, pending.item.due_date ? `Due: ${pending.item.due_date}` : ""].filter(Boolean).join("\n\n");
       await sb.from("history_items").insert({ text: pending.item.text, notes: historyNotes, source: "next_action" });
     } else {
@@ -1915,7 +1929,7 @@ export function TasksScreen({ who }) {
       .insert(newItem)
       .select("id, text, notes, assigned, context, due_date, done, overdue")
       .single();
-    if (error) console.error("addTask error:", error);
+    if (error) { window.alert(error.message || "Task could not be added."); return; }
     setTasks(ts => [...ts, data || newItem]);
     setNewText(""); setNewNotes(""); setNewDate(""); setAdding(false);
   };
@@ -1989,12 +2003,14 @@ export function TasksScreen({ who }) {
 
   const scheduleTask = async (task, dateStr) => {
     // dateStr is DD/MM/YYYY
-    await sb.from("next_actions").update({ due_date: dateStr }).eq("id", task.id);
+    const { error } = await sb.from("next_actions").update({ due_date: dateStr }).eq("id", task.id);
+    if (error) { window.alert(error.message || "Task could not be scheduled."); return; }
     setTasks(ts => ts.map(t => t.id === task.id ? { ...t, due_date: dateStr } : t));
   };
 
   const unscheduleTask = async (task) => {
-    await sb.from("next_actions").update({ due_date: null }).eq("id", task.id);
+    const { error } = await sb.from("next_actions").update({ due_date: null }).eq("id", task.id);
+    if (error) { window.alert(error.message || "Task could not be rescheduled."); return; }
     setTasks(ts => ts.map(t => t.id === task.id ? { ...t, due_date: null } : t));
   };
 
@@ -2043,6 +2059,12 @@ export function TasksScreen({ who }) {
         )}
       </div>
 
+      <HouseholdToolbar household={household} selecting={selectingHousehold}
+        onSelectMode={() => { setSelectingHousehold(value => !value); setHouseholdSelected(new Set()); setViewMode("list"); }}
+        selectedCount={tasks.filter(task => householdSelected.has(task.id)).length}
+        onBulk={() => household.review(tasks.filter(task => householdSelected.has(task.id)))}/>
+      <HouseholdModal household={household}/>
+
       {/* Schedule view — desktop only */}
       {isDesktop && viewMode === "schedule" && (
         <div style={{ padding: "0 20px" }}>
@@ -2067,6 +2089,7 @@ export function TasksScreen({ who }) {
                       <span style={{ lineHeight: 1.3 }}>{t.text}</span>
                     </div>
                     {t.notes && <div style={{ fontSize: 10, color: "var(--muted)", lineHeight: 1.4, marginTop: 4, whiteSpace: "pre-wrap" }}>{t.notes}</div>}
+                    <button className="household-move" onClick={() => household.review([t])}>Move to Household</button>
                   </div>
                 ))}
                 {unscheduled.length === 0 && <div style={{ fontSize: 12, color: "var(--muted2)", fontFamily: "'DM Mono', monospace" }}>All scheduled</div>}
@@ -2102,6 +2125,7 @@ export function TasksScreen({ who }) {
                         <div key={t.id} style={{ display: "flex", alignItems: "center", gap: 6, padding: "5px 8px", borderRadius: 10, background: "var(--surface2)", fontSize: 11, color: "var(--text)" }}>
                           <span>{t.context === "phone" ? "📱" : t.context === "errand" ? "🚗" : t.context === "home" ? "🏠" : null}</span>
                           <span style={{ flex: 1, lineHeight: 1.3 }}>{t.text}</span>
+                          <button className="household-move" onClick={() => household.review([t])}>Move to Household</button>
                           <button onClick={() => unscheduleTask(t)} style={{ background: "none", border: "none", color: "var(--muted2)", fontSize: 12, cursor: "pointer", padding: 0, flexShrink: 0 }}>×</button>
                         </div>
                       ))}
@@ -2135,6 +2159,8 @@ export function TasksScreen({ who }) {
         <div style={{ padding: "0 20px", display: "flex", flexDirection: "column", gap: 2 }}>
           {active.map(t => (
             <EditableTaskRow key={t.id} task={t} onToggle={() => toggle(t)} onSave={saveTask} onDelete={deleteTask}
+              onMove={() => household.review([t])} selecting={selectingHousehold} selected={householdSelected.has(t.id)}
+              onSelect={() => setHouseholdSelected(current => { const next = new Set(current); next.has(t.id) ? next.delete(t.id) : next.add(t.id); return next; })}
               color="var(--sage)"
               badge={context === "all" && t.context ? t.context : null}
             />
@@ -4114,7 +4140,7 @@ export default function App() {
 
 function AppInner() {
   const [who, chooseWho] = useWho();
-  const [screen, setScreen] = useState(() => window.location.hash.startsWith("#meal-planner") ? "meal-planner" : "today");
+  const [screen, setScreen] = useState(() => window.location.hash.startsWith("#meal-planner") ? "meal-planner" : window.location.hash === "#household" ? "tasks" : "today");
   const plannerHash = useRef(window.location.hash.startsWith("#meal-planner") ? window.location.hash : "#meal-planner");
   const updatePlannerHash = useCallback(hash => { plannerHash.current = hash; }, []);
   const [mealPlannerDirty, setMealPlannerDirty] = useState(false);
