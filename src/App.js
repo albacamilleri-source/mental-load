@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import { createClient } from "@supabase/supabase-js";
 import MealPlanner from "./MealPlanner";
-import KitchenDashboard from "./KitchenDashboard";
 import { loadMealPlanTasks, mealTaskKey, sundayWeekRange } from "./mealTasks";
 
 
@@ -132,8 +131,6 @@ const signInWithRedirect = () => {
     access_type:   "offline",
     prompt:        "consent",
   });
-  if (window.location.hash === "#kitchen") sessionStorage.setItem("gcal_kitchen_return", "1");
-  else sessionStorage.removeItem("gcal_kitchen_return");
   window.location.href = `https://accounts.google.com/o/oauth2/v2/auth?${params}`;
 };
 
@@ -143,8 +140,7 @@ const exchangeCodeFromURL = async () => {
   const code = params.get("code");
   if (!code) return null;
   // Clean code from URL immediately
-  window.history.replaceState(null, "", window.location.pathname + (sessionStorage.getItem("gcal_kitchen_return") ? "#kitchen" : window.location.hash));
-  sessionStorage.removeItem("gcal_kitchen_return");
+  window.history.replaceState(null, "", window.location.pathname);
   try {
     const res = await fetch(GCAL_EDGE_FN, {
       method: "POST",
@@ -450,7 +446,10 @@ const GlobalStyles = () => {
       .press:active { transform: scale(0.96); opacity: 0.85; }
       button { -webkit-tap-highlight-color: transparent; }
       * { -webkit-tap-highlight-color: transparent; }
-      .app-sidebar { display: none; }
+      .app-sidebar { display: none; overflow-y: auto; overscroll-behavior: contain; }
+      .app-sidebar > * { flex-shrink: 0; }
+      .app-main, .app-screen { min-width: 0; }
+      .app-screen { width: 100%; }
       .app-nav-mobile { display: block; }
       .app-settings-mobile { display: block; }
       @media (min-width: 768px) {
@@ -3081,8 +3080,8 @@ function EditScreen({ onBack }) {
 }
 
 
-async function fetchAllCalendars(token, pageToken) {
-  const res = await fetch("https://www.googleapis.com/calendar/v3/users/me/calendarList" + (pageToken ? `?pageToken=${encodeURIComponent(pageToken)}` : ""), {
+async function fetchAllCalendars(token) {
+  const res = await fetch("https://www.googleapis.com/calendar/v3/users/me/calendarList", {
     headers: { Authorization: `Bearer ${token}` }
   });
   if (!res.ok) {
@@ -3091,8 +3090,7 @@ async function fetchAllCalendars(token, pageToken) {
     throw new Error(`Calendar list failed: ${msg}`);
   }
   const data = await res.json();
-  const calendars = data.items || [];
-  return data.nextPageToken ? calendars.concat(await fetchAllCalendars(token, data.nextPageToken)) : calendars;
+  return data.items || [];
 }
 
 function useGoogleCalendar() {
@@ -3897,7 +3895,6 @@ const NAV_PRIMARY = [
 ];
 
 const NAV_MORE = [
-  { key: "kitchen", label: "Kitchen", icon: "▤" },
   { key: "meal-planner", label: "Meal Planner", icon: "♧" },
   { key: "plan",     label: "Plan",    icon: "◷", albaOnly: true },
   { key: "connect",  label: "Connect", icon: "♡", albaOnly: true },
@@ -3954,8 +3951,8 @@ function BottomNav({ active, onChange, who }) {
       )}
 
       {/* Bottom bar */}
-      <div style={{
-        position: "fixed", bottom: 0, left: 0, right: 0, maxWidth: 480, margin: "0 auto",
+      <div className="app-bottom-nav" style={{
+        position: "fixed", bottom: 0, left: 0, right: 0,
         background: "rgba(247,244,240,0.96)", backdropFilter: "blur(24px)",
         borderTop: "1px solid var(--border)",
         zIndex: 100, boxShadow: "0 -2px 16px rgba(28,26,24,0.06)",
@@ -4115,18 +4112,9 @@ export default function App() {
   return <ErrorBoundary><AppInner /></ErrorBoundary>;
 }
 
-function screenFromHash() {
-  const { hash, search } = window.location;
-  if (hash.startsWith("#meal-planner")) return "meal-planner";
-  if (hash === "#kitchen" || (new URLSearchParams(search).has("code") && sessionStorage.getItem("gcal_kitchen_return"))) {
-    return "kitchen";
-  }
-  return "today";
-}
-
 function AppInner() {
   const [who, chooseWho] = useWho();
-  const [screen, setScreen] = useState(screenFromHash);
+  const [screen, setScreen] = useState(() => window.location.hash.startsWith("#meal-planner") ? "meal-planner" : "today");
   const plannerHash = useRef(window.location.hash.startsWith("#meal-planner") ? window.location.hash : "#meal-planner");
   const updatePlannerHash = useCallback(hash => { plannerHash.current = hash; }, []);
   const [mealPlannerDirty, setMealPlannerDirty] = useState(false);
@@ -4135,6 +4123,16 @@ function AppInner() {
   const [showPushPrompt, setShowPushPrompt] = useState(false);
   const isDesktop = typeof window !== "undefined" && window.innerWidth >= 768;
   const [desktop, setDesktop] = useState(isDesktop);
+
+  useEffect(() => {
+    // Keep existing Kitchen bookmarks usable after returning to the main app.
+    if (window.location.hash === "#kitchen") {
+      const url = new URL(window.location.href);
+      url.hash = "";
+      window.history.replaceState(window.history.state, "", url);
+    }
+    sessionStorage.removeItem("gcal_kitchen_return");
+  }, []);
 
   const navigateTo = (next) => {
     if (next === screen) return;
@@ -4146,15 +4144,14 @@ function AppInner() {
     setScreen(next);
     const url = new URL(window.location.href);
     if (next === "meal-planner") { url.hash = "meal-planner"; plannerHash.current = "#meal-planner"; }
-    else if (next === "kitchen") url.hash = "kitchen";
-    else if (url.hash.startsWith("#meal-planner") || url.hash === "#kitchen") url.hash = "";
+    else if (url.hash.startsWith("#meal-planner")) url.hash = "";
     window.history.replaceState(window.history.state, "", url);
     window.scrollTo(0, 0);
   };
 
   useEffect(() => {
     const onHashChange = () => {
-      const next = screenFromHash();
+      const next = window.location.hash.startsWith("#meal-planner") ? "meal-planner" : "today";
       if (screen === "meal-planner" && next !== screen && mealPlannerDirty && !window.confirm("Leave Meal Planner? Any unsaved changes will be lost.")) {
         window.history.replaceState(window.history.state, "", plannerHash.current);
         return;
@@ -4190,7 +4187,6 @@ function AppInner() {
   const PULL_THRESHOLD = 80;
 
   useEffect(() => {
-    if (screen === "kitchen") return;
     const onTouchStart = (e) => {
       if (window.scrollY === 0) pullStart.current = e.touches[0].clientY;
       else pullStart.current = null;
@@ -4218,21 +4214,13 @@ function AppInner() {
       window.removeEventListener("touchmove", onTouchMove);
       window.removeEventListener("touchend", onTouchEnd);
     };
-  }, [pullY, refreshing, screen]);
+  }, [pullY, refreshing]);
 
 
 
   if (!who) return (<><GlobalStyles /><WelcomeScreen onChoose={chooseWho} /></>);
-  if (screen === "kitchen") return (
-    <><GlobalStyles /><KitchenDashboard
-      useCalendar={useGoogleCalendar}
-      fetchCalendars={fetchAllCalendars}
-      onExit={() => navigateTo("today")}
-      onMeals={() => navigateTo("meal-planner")}
-    /></>
-  );
   if (editing) return (
-    <div style={{ minHeight: "100vh", background: "var(--bg)", maxWidth: 480, margin: "0 auto" }}>
+    <div style={{ minHeight: "100vh", background: "var(--bg)", width: "100%" }}>
       <GlobalStyles />
       <EditScreen onBack={() => setEditing(false)} />
     </div>
@@ -4331,9 +4319,9 @@ function AppInner() {
       )}
 
       {/* Main content */}
-      <div style={{ marginLeft: desktop ? SIDEBAR_W : 0, paddingBottom: desktop ? 0 : 100 }}>
-        <div key={screen} className={`slide-${slideDir}`} style={{ maxWidth: desktop ? 800 : "100%" }}>{screens[screen]}</div>
-      </div>
+      <main className="app-main" style={{ marginLeft: desktop ? SIDEBAR_W : 0, paddingBottom: desktop ? 0 : 100 }}>
+        <div key={screen} className={`app-screen slide-${slideDir}`}>{screens[screen]}</div>
+      </main>
 
       {/* Mobile bottom nav + settings */}
       {!desktop && <>

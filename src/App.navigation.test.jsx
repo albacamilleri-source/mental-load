@@ -1,7 +1,7 @@
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App';
-jest.mock('./MealPlanner', () => ({ __esModule: true, TodayAtGlance: () => <h2>Today’s meals</h2>, default: ({ onDirtyChange }) => <section data-testid="planner">Meal planner content<button onClick={() => onDirtyChange(true)}>Edit recipe draft</button></section> }));
+jest.mock('./MealPlanner', () => ({ __esModule: true, default: ({ onDirtyChange }) => <section data-testid="planner">Meal planner content<button onClick={() => onDirtyChange(true)}>Edit recipe draft</button></section> }));
 jest.mock('@supabase/supabase-js', () => ({ createClient: () => {
   const chain = new Proxy({}, { get: (_, key) => key === 'then' ? resolve => Promise.resolve({data: [], error: null}).then(resolve) : () => chain });
   return { from: () => chain, channel: () => chain, removeChannel: jest.fn() };
@@ -54,44 +54,17 @@ test('a Breakfasts deep link keeps the shared sidebar and returns to the planner
   expect(window.location.hash).toBe('#meal-planner');
 });
 
-test('Kitchen deep link shows the current week and remembers selected calendars', async () => {
+test('a saved Kitchen link opens Today in the normal app and keeps planner navigation available', async () => {
   window.history.replaceState({}, '', '/#kitchen');
-  localStorage.setItem('gcal_token', 'calendar-test-token');
-  localStorage.setItem('gcal_expiry', String(Date.now() + 3600000));
-  const now = new Date();
-  const date = [now.getFullYear(), now.getMonth() + 1, now.getDate()]
-    .map(part => String(part).padStart(2, '0')).join('-');
-  global.fetch = jest.fn(async url => ({
-    ok: true,
-    json: async () => ({
-      items: url.includes('calendarList') ? [
-        { id: 'school', summary: 'School', selected: true },
-        { id: 'family', summary: 'Family', selected: true },
-      ] : [
-        { id: 'event', summary: url.includes('/school/') ? 'School concert' : 'Family lunch', start: { date } },
-      ],
-    }),
-  }));
-  const button = label => [...container.querySelectorAll('button')].find(item => item.textContent === label);
-
+  sessionStorage.setItem('gcal_kitchen_return', '1');
   await act(async () => root.render(<App />));
-  expect(container.querySelector('.app-sidebar')).toBeNull();
-  expect(container.textContent).toContain('Today’s meals');
-  expect(container.textContent).toContain('School concert');
-  expect(container.textContent).toContain('Family lunch');
-
-  await act(async () => button('Week').click());
-  expect(container.querySelectorAll('.kitchen-day')).toHaveLength(7);
-  const familyCheckbox = container.querySelectorAll('.kitchen-calendar-picker input')[1];
-  await act(async () => familyCheckbox.click());
-  expect(container.textContent).not.toContain('Family lunch');
-  expect(JSON.parse(localStorage.getItem('kitchen_calendar_selection'))).toEqual(['school']);
-
-  await act(async () => button('Meal Planner').click());
-  expect(window.location.hash).toBe('#meal-planner');
+  expect(container.querySelector('.app-sidebar')).not.toBeNull();
+  expect(container.querySelector('.kitchen-dashboard')).toBeNull();
+  expect(sidebarButton('Kitchen')).toBeUndefined();
+  expect(sidebarButton('Today')).toBeDefined();
+  expect(window.location.hash).toBe('');
+  expect(sessionStorage.getItem('gcal_kitchen_return')).toBeNull();
+  await act(async () => sidebarButton('Meal Planner').click());
   expect(container.querySelector('[data-testid="planner"]')).not.toBeNull();
-  await act(async () => sidebarButton('Kitchen').click());
-  expect(window.location.hash).toBe('#kitchen');
-  expect(container.textContent).toContain('School concert');
-  expect(container.textContent).not.toContain('Family lunch');
+  expect(window.location.hash).toBe('#meal-planner');
 });
