@@ -20,11 +20,13 @@ jest.mock("@supabase/supabase-js", () => ({
 let container;
 let root;
 let writes;
+let missingTask;
 
 beforeEach(() => {
   jest.useFakeTimers();
   global.IS_REACT_ACT_ENVIRONMENT = true;
   writes = [];
+  missingTask = false;
   mockFrom.mockImplementation(table => {
     let action = "";
     let payload;
@@ -39,7 +41,7 @@ beforeEach(() => {
         if (action) writes.push({ table, action, payload });
         const data = !action && table === "next_actions"
           ? [{ id: "task-1", text: "Book dentist", notes: "", context: "phone", due_date: null, done: false }]
-          : [];
+          : action === "update" && table === "next_actions" && !missingTask ? [{ id: "task-1" }] : [];
         return Promise.resolve({ data, error: null }).then(resolve, reject);
       },
     };
@@ -79,4 +81,14 @@ test("normalizes native, Make and screenshot-processor due dates to one homepage
   expect(toISODate("11/10/2026")).toBe("2026-10-11");
   expect(toISODate("2026-10-11")).toBe("2026-10-11");
   expect(toISODate("2026-10-11T08:30:00Z")).toBe("2026-10-11");
+});
+
+test("a delayed completion does not create history for a task transferred on another device", async () => {
+  await act(async () => root.render(<TasksScreen who="alba" />));
+  await act(async () => container.querySelector('[aria-label="Complete Book dentist"]').click());
+  await act(async () => { jest.advanceTimersByTime(600); });
+  missingTask = true;
+  await act(async () => { jest.advanceTimersByTime(5000); });
+  expect(writes).toContainEqual({ table: "next_actions", action: "update", payload: { done: true } });
+  expect(writes.some(write => write.table === "history_items")).toBe(false);
 });
