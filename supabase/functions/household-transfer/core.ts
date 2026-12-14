@@ -120,11 +120,23 @@ export async function callGoogle(accessToken: string, name: string, args: Json, 
     response = await fetcher(MCP_URL, {
       method: 'POST', signal: AbortSignal.timeout(25000),
       headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json',
-        Accept: 'application/json, text/event-stream', 'MCP-Protocol-Version': PROTOCOL, 'Accept-Language': 'en-GB' },
+        Accept: 'application/json, text/event-stream', 'MCP-Protocol-Version': PROTOCOL,
+        'Mcp-Method': 'tools/call', 'Mcp-Name': name, 'Accept-Language': 'en-GB' },
       body: JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params }),
     });
   } catch { throw new GoogleError('Google did not confirm the result. Check the transfer again; it will not be sent twice.', false); }
   if (!response.ok) {
+    // Keep diagnostics free of Google tokens, task contents, and raw response bodies.
+    const failure = await response.json().catch(() => ({}));
+    const detail = failure.error || {};
+    const message = String(detail.message || '');
+    const knownFields = ['pageSize', 'page_size', 'protocolVersion', 'MCP-Protocol-Version', 'clientCapabilities', 'clientInfo', '_meta', 'arguments', 'jsonrpc'];
+    console.error('Household Google HTTP error', JSON.stringify({
+      status: response.status,
+      rpcCode: Number.isInteger(detail.code) ? detail.code : undefined,
+      code: /^[A-Z_]{1,60}$/.test(detail.status || '') ? detail.status : undefined,
+      fields: knownFields.filter(field => message.includes(field) || JSON.stringify(detail.details || []).includes(field)),
+    }));
     const definite = [400, 401, 403, 404, 429].includes(response.status);
     throw new GoogleError(response.status === 401 ? 'Google access expired. Reconnect Household and retry.' :
       response.status === 403 ? 'Google blocked access. Check Tasks MCP permissions and reconnect Household.' :

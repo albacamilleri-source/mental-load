@@ -129,6 +129,8 @@ Deno.test('stateless JSON/SSE transport preserves approval binding and dynamic o
   const fetcher = async (_url: any, init: any) => {
     const request = JSON.parse(init.body); requests.push(request);
     assert.equal(init.headers['MCP-Protocol-Version'], '2026-07-28');
+    assert.equal(init.headers['Mcp-Method'], request.method);
+    assert.equal(init.headers['Mcp-Name'], request.params.name);
     const result = requests.length === 1 ? approval('create_task', draft).result : { resultType: 'complete', structuredContent: { id: 'new-id' } };
     return new Response(`event: message\r\ndata: ${JSON.stringify({ jsonrpc: '2.0', id: request.id, result })}\r\n\r\n`, { headers: { 'Content-Type': 'text/event-stream' } });
   };
@@ -144,6 +146,20 @@ Deno.test('stateless JSON/SSE transport preserves approval binding and dynamic o
   assert.throws(() => approvalResponses(pending!, { approval_choice: 'ALLOW_TOOL_ALWAYS' }), /approval options/);
   assert.deepEqual(approvalResponses(pending!, { approval_choice: null }).approval_choice, { action: 'cancel' });
   assert.deepEqual(decodeRpc('{"id":"a","result":{}}', 'application/json', 'a').result, {});
+});
+
+Deno.test('HTTP diagnostics identify rejected fields without logging credentials or task content', async () => {
+  const logged: unknown[][] = [];
+  const original = console.error;
+  console.error = (...values: unknown[]) => { logged.push(values); };
+  try {
+    await assert.rejects(() => callGoogle('secret-access-token', 'list_task_lists', {}, undefined, undefined,
+      async () => Response.json({ error: { status: 'INVALID_ARGUMENT', message: 'pageSize exceeds limit; secret-access-token; private task title', details: [] } }, { status: 400 })),
+      (error: unknown) => error instanceof GoogleError && error.status === 400 && error.definite);
+    assert.deepEqual(JSON.parse(String(logged[0][1])), { status: 400, code: 'INVALID_ARGUMENT', fields: ['pageSize'] });
+    assert.ok(!JSON.stringify(logged).includes('secret-access-token'));
+    assert.ok(!JSON.stringify(logged).includes('private task title'));
+  } finally { console.error = original; }
 });
 
 Deno.test('reconciliation follows all pages, includes deleted/completed, and rejects duplicate markers', async () => {
