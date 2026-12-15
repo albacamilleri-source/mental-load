@@ -3,8 +3,16 @@ import { createPortal } from 'react-dom';
 import { connectHousehold, disconnectHousehold, draftFromTask, finishHouseholdConnection, householdRequest } from './householdApi';
 import './HouseholdTransfer.css';
 
-export function useHouseholdTransfers(onTransferred) {
+const RETURN_TASK = 'ml_household_return_task';
+
+function reviewItem(task, connection) {
+  const record = connection.transfers?.find(t => t.source_id === task.id);
+  return { sourceId: task.id, draft: draftFromTask(task), state: 'draft', ...record };
+}
+
+export function useHouseholdTransfers(tasks, onTransferred) {
   const [connection, setConnection] = useState({ loading: true, connected: false });
+  const [reviewId, setReviewId] = useState(null);
   const [items, setItems] = useState(null);
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
@@ -18,26 +26,50 @@ export function useHouseholdTransfers(onTransferred) {
   useEffect(() => {
     let active = true;
     (async () => {
+      let returning;
       try {
-        if (await finishHouseholdConnection()) {
-          const result = await householdRequest('destination');
-          if (active) setConnection({ ...result, loading: false });
-        }
-        if (active) await refresh();
-      } catch (error) { if (active) { setMessage(error.message); await refresh(); } }
+        returning = await finishHouseholdConnection();
+        if (returning && active) await householdRequest('destination');
+      } catch (error) {
+        if (!active) return;
+        returning = true;
+        setMessage(error.message);
+      }
+      if (!active) return;
+      if (returning) {
+        setReviewId(sessionStorage.getItem(RETURN_TASK) || '');
+        sessionStorage.removeItem(RETURN_TASK);
+      }
+      await refresh();
     })();
     return () => { active = false; };
   }, [refresh]);
 
+  // Wait for both the task list and any saved transfer receipts before editing.
+  useEffect(() => {
+    if (reviewId === null || items || !tasks || connection.loading) return;
+    const task = tasks.find(t => t.id === reviewId);
+    setItems(task ? [reviewItem(task, connection)] : []);
+  }, [reviewId, items, tasks, connection]);
+
   async function connect() {
-    try { setBusy(true); await connectHousehold(); }
-    catch (error) { setMessage(error.message); setBusy(false); }
+    try {
+      setBusy(true);
+      sessionStorage.setItem(RETURN_TASK, reviewId);
+      await connectHousehold();
+    } catch (error) {
+      sessionStorage.removeItem(RETURN_TASK);
+      setMessage(error.message);
+      setBusy(false);
+    }
   }
   async function resolveDestination(choices) {
     if (running.current) return;
     running.current = true; setBusy(true); setMessage('');
-    try { setConnection({ ...await householdRequest('destination', { choices }), loading: false }); }
-    catch (error) { setMessage(error.message); }
+    try {
+      const result = await householdRequest('destination', { choices });
+      setConnection(current => ({ ...current, approvals: undefined, error: '', ...result }));
+    } catch (error) { setMessage(error.message); }
     finally { running.current = false; setBusy(false); }
   }
   async function submit(index, choices) {
@@ -72,16 +104,18 @@ export function useHouseholdTransfers(onTransferred) {
       await refresh();
     } finally { running.current = false; setBusy(false); }
   }
-  function review(tasks) {
+  function review(id) {
     setMessage('');
-    setItems(tasks.map(task => {
-      const record = connection.transfers?.find(t => t.source_id === task.id);
-      return { sourceId: task.id, draft: draftFromTask(task), state: 'draft', ...record };
-    }));
+    setReviewId(id);
   }
-  return { connection, items, setItems, message, busy, review, submit, connect, resolveDestination,
-    close: () => { if (!running.current) setItems(null); },
-    disconnect: async () => { try { await disconnectHousehold(); await refresh(); } catch (error) { setMessage(error.message); } },
+  return { connection, items, setItems, message, busy, review, submit, connect, resolveDestination, open: reviewId !== null,
+    close: () => { if (!running.current) { setReviewId(null); setItems(null); } },
+    disconnect: async () => {
+      setBusy(true); setMessage('');
+      try { await disconnectHousehold(); await refresh(); }
+      catch (error) { setMessage(error.message); }
+      finally { setBusy(false); }
+    },
   };
 }
 
@@ -105,46 +139,62 @@ function GoogleApproval({ approvals, busy, onChoose }) {
   </section>;
 }
 
-export function HouseholdToolbar({ household, selecting, onSelectMode, selectedCount, onBulk }) {
-  const { connection, busy, message } = household;
-  return <section className="household-toolbar" aria-label="Household transfers">
-    <div className="household-toolbar-line">
-      <div><strong>Household</strong><span>{connection.connected ? `Connected · ${connection.email}` : 'Move responsibilities to Google Tasks.'}</span></div>
-      <div className="household-buttons">
-        {connection.connected ? <>
-          <button className="secondary" onClick={onSelectMode}>{selecting ? 'Cancel selection' : 'Select tasks'}</button>
-          {selecting && <button disabled={!selectedCount || busy} onClick={onBulk}>Move selected ({selectedCount})</button>}
-          <button className="household-link" disabled={busy} onClick={household.connect}>Reconnect</button>
-          <button className="household-link" disabled={busy} onClick={household.disconnect}>Sign out</button>
-        </> : <button disabled={busy || connection.loading || connection.configured === false} onClick={household.connect}>Connect Household</button>}
-      </div>
+function HouseholdAccount({ household }) {
+  const { connection, busy } = household;
+  if (connection.connected) return <details className="household-account">
+    <summary>Google account</summary>
+    <div className="household-buttons">
+      <span>{connection.email}</span>
+      <button className="household-link" disabled={busy} onClick={household.connect}>Reconnect</button>
+      <button className="household-link" disabled={busy} onClick={household.disconnect}>Sign out</button>
     </div>
-    {connection.email && !connection.connected && !connection.approvals && <button className="secondary" disabled={busy} onClick={() => household.resolveDestination()}>Find Household list</button>}
+  </details>;
+  return <>
     {connection.error && <p role="alert">{connection.error}</p>}
-    {connection.approvals && <GoogleApproval approvals={connection.approvals} busy={busy} onChoose={household.resolveDestination}/>}
-    {message && <p role="status">{message}</p>}
-  </section>;
+    {connection.approvals ? <GoogleApproval approvals={connection.approvals} busy={busy} onChoose={household.resolveDestination}/> :
+      <div className="household-buttons">
+        {connection.email && <button disabled={busy} onClick={() => household.resolveDestination()}>Find Household list</button>}
+        <button className={connection.email ? 'secondary' : ''} disabled={busy || connection.configured === false} onClick={household.connect}>
+          {connection.email ? 'Reconnect' : 'Connect Household'}
+        </button>
+      </div>}
+  </>;
 }
 
-export function HouseholdModal({ household }) {
-  const { items, setItems, busy } = household;
+function MoreTasks({ tasks, household }) {
+  const { items, setItems, connection, busy } = household;
+  const pending = new Set(connection.transfers?.map(transfer => transfer.source_id));
+  const others = tasks.filter(task => task.id !== items[0].sourceId && !pending.has(task.id));
+  if (!others.length || items.some(item => item.state !== 'draft')) return null;
+  function toggle(task, checked) {
+    setItems(current => checked ? [...current, reviewItem(task, connection)] : current.filter(item => item.sourceId !== task.id));
+  }
+  return <details className="household-more">
+    <summary>Add more tasks</summary>
+    <div>
+      {others.map(task => <label key={task.id} className="household-choice">
+        <input type="checkbox" disabled={busy} checked={items.some(item => item.sourceId === task.id)}
+          onChange={event => toggle(task, event.target.checked)}/>{task.text}
+      </label>)}
+    </div>
+  </details>;
+}
+
+export function HouseholdModal({ household, tasks }) {
+  const { busy, open, message } = household;
   const dialog = useRef(null);
   useEffect(() => {
-    if (!items) return;
+    if (!open) return;
     const previous = document.activeElement;
     dialog.current?.focus();
     return () => previous?.focus?.();
-  }, [!!items]); // Focus once when opening, not on each edit.
-  if (!items) return null;
-  const editable = item => ['draft', 'ready'].includes(item.state) || (!item.id && item.state !== 'working' && item.state !== 'transferred');
-  function update(index, field, value) {
-    setItems(current => current.map((item, i) => i === index ? { ...item, draft: { ...item.draft, [field]: value,
-      ...(field === 'scheduledDate' && !value ? { scheduledTime: '' } : {}) } } : item));
-  }
+  }, [open]);
+  if (!open) return null;
   function keys(event) {
     if (event.key === 'Escape' && !busy) household.close();
     if (event.key === 'Tab') {
-      const focusable = [...dialog.current.querySelectorAll('button:not(:disabled), input:not(:disabled), textarea:not(:disabled), [tabindex="0"]')];
+      const focusable = [...dialog.current.querySelectorAll('summary, button:not(:disabled), input:not(:disabled), textarea:not(:disabled), [tabindex="0"]')]
+        .filter(el => el.tagName === 'SUMMARY' || !el.closest('details:not([open])'));
       const first = focusable[0], last = focusable[focusable.length - 1];
       if (event.shiftKey && (document.activeElement === first || document.activeElement === dialog.current)) { event.preventDefault(); last?.focus(); }
       else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
@@ -152,8 +202,30 @@ export function HouseholdModal({ household }) {
   }
   return createPortal(<div className="household-overlay"><section className="household-dialog" role="dialog" aria-modal="true" aria-labelledby="household-title" ref={dialog} tabIndex={-1} onKeyDown={keys}>
     <div className="household-modal-head"><h2 id="household-title">Move to Household</h2><button className="secondary" disabled={busy} onClick={household.close} aria-label="Close Household transfer">×</button></div>
-    <p>Review the tasks below. Once moved, they leave Mental Load and are managed in Google Tasks. All times use Europe/Malta, including summer time.</p>
-    {!household.connection.connected && <p role="status">Connect Household from Next Actions before moving tasks. {household.connection.error}</p>}
+    {message && <p role="status">{message}</p>}
+    <TransferReview household={household} tasks={tasks}/>
+  </section></div>, document.body);
+}
+
+function TransferReview({ household, tasks }) {
+  const { items, setItems, busy, connection } = household;
+  if (!items) return <p role="status">Checking Household…</p>;
+  if (!connection.connected) return <>
+    <p>Connect Google Tasks to move tasks to your Household list.</p>
+    <HouseholdAccount household={household}/>
+  </>;
+  if (!items.length) return <>
+    <p role="status">Household is connected. Choose a task in Next Actions to start a transfer.</p>
+    <button className="secondary" onClick={household.close}>Done</button>
+  </>;
+  const editable = item => ['draft', 'ready'].includes(item.state) || (!item.id && item.state !== 'working' && item.state !== 'transferred');
+  function update(index, field, value) {
+    setItems(current => current.map((item, i) => i === index ? { ...item, draft: { ...item.draft, [field]: value,
+      ...(field === 'scheduledDate' && !value ? { scheduledTime: '' } : {}) } } : item));
+  }
+  return <>
+    <p>Moved tasks leave Mental Load and are managed in Google Tasks. All reminder times use Malta time.</p>
+    <MoreTasks tasks={tasks} household={household}/>
     {items.map((item, index) => <fieldset className="household-task-form" key={item.sourceId} disabled={busy || !editable(item)}>
       <legend>Task {index + 1}{item.state === 'transferred' ? ' · Moved to Household' : ''}</legend>
       <label>Title<input maxLength={1024} value={item.draft.title} onChange={event => update(index, 'title', event.target.value)}/></label>
@@ -174,5 +246,6 @@ export function HouseholdModal({ household }) {
       <button className="secondary" disabled={busy} onClick={household.close}>{items.every(item => item.state === 'transferred') ? 'Done' : 'Close'}</button>
     </div>
     <p className="household-hint">Leave both date and time blank for an unscheduled task. Without a time, no exact-time announcement is requested.</p>
-  </section></div>, document.body);
+    <HouseholdAccount household={household}/>
+  </>;
 }

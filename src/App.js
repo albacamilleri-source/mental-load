@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import { createClient } from "@supabase/supabase-js";
 import MealPlanner from "./MealPlanner";
-import { HouseholdModal, HouseholdToolbar, useHouseholdTransfers } from "./HouseholdTransfer";
+import { HouseholdModal, useHouseholdTransfers } from "./HouseholdTransfer";
 import { loadMealPlanTasks, mealTaskKey, sundayWeekRange } from "./mealTasks";
 
 
@@ -1645,7 +1645,7 @@ function WeekScreen({ who }) {
 }
 
 // ─── EDITABLE TASK ROW ────────────────────────────────────────────────────────
-function EditableTaskRow({ task, onToggle, onSave, onDelete, color, badge, onMove, selecting, selected, onSelect }) {
+function EditableTaskRow({ task, onToggle, onSave, onDelete, color, badge, onMove }) {
   const [editing, setEditing] = useState(false);
   const [editText, setEditText] = useState(task.text);
   const [editNotes, setEditNotes] = useState(task.notes || "");
@@ -1745,7 +1745,6 @@ function EditableTaskRow({ task, onToggle, onSave, onDelete, color, badge, onMov
           transition: swiping ? "none" : "all 0.28s cubic-bezier(0.32,0,0.24,1)",
           userSelect: "none",
         }}>
-        {selecting && <input className="household-select" type="checkbox" aria-label={`Select ${task.text} for Household`} checked={selected} onChange={onSelect} onTouchStart={event => event.stopPropagation()}/>}
         {ctxEmoji && <span style={{ fontSize: 11, width: 18, textAlign: "center", flexShrink: 0 }}>{ctxEmoji}</span>}
         <button type="button" aria-label={`Complete ${task.text}`} disabled={completing} onClick={complete} style={{ width: 18, height: 18, borderRadius: "50%", flexShrink: 0, background: completing ? "var(--border)" : color, opacity: 0.7, cursor: completing ? "default" : "pointer", transition: "all 0.18s", border: "none", padding: 0 }} />
         <div style={{ flex: 1, minWidth: 0 }} onClick={() => !completing && setEditing(true)}>
@@ -1775,12 +1774,6 @@ const CONTEXTS = [
 
 export function TasksScreen({ who }) {
   const [tasks, setTasks] = useState([]);
-  const [selectingHousehold, setSelectingHousehold] = useState(false);
-  const [householdSelected, setHouseholdSelected] = useState(new Set());
-  const household = useHouseholdTransfers(id => {
-    setTasks(current => current.filter(task => task.id !== id));
-    setHouseholdSelected(current => new Set([...current].filter(value => value !== id)));
-  });
   const [waiting, setWaiting] = useState([]);
   const [context, setContext] = useState("all");
   const [adding, setAdding] = useState(false);
@@ -1799,6 +1792,9 @@ export function TasksScreen({ who }) {
   const pendingDeleteRef = useRef(null);
   const deleteTimerRef = useRef(null);
   const [loading, setLoading] = useState(true);
+  const household = useHouseholdTransfers(loading ? null : tasks, id => {
+    setTasks(current => current.filter(task => task.id !== id));
+  });
   const isDesktop = window.innerWidth >= 768;
 
   const load = useCallback(async () => {
@@ -2059,11 +2055,7 @@ export function TasksScreen({ who }) {
         )}
       </div>
 
-      <HouseholdToolbar household={household} selecting={selectingHousehold}
-        onSelectMode={() => { setSelectingHousehold(value => !value); setHouseholdSelected(new Set()); setViewMode("list"); }}
-        selectedCount={tasks.filter(task => householdSelected.has(task.id)).length}
-        onBulk={() => household.review(tasks.filter(task => householdSelected.has(task.id)))}/>
-      <HouseholdModal household={household}/>
+      <HouseholdModal household={household} tasks={tasks}/>
 
       {/* Schedule view — desktop only */}
       {isDesktop && viewMode === "schedule" && (
@@ -2089,7 +2081,7 @@ export function TasksScreen({ who }) {
                       <span style={{ lineHeight: 1.3 }}>{t.text}</span>
                     </div>
                     {t.notes && <div style={{ fontSize: 10, color: "var(--muted)", lineHeight: 1.4, marginTop: 4, whiteSpace: "pre-wrap" }}>{t.notes}</div>}
-                    <button className="household-move" onClick={() => household.review([t])}>Move to Household</button>
+                    <button className="household-move" onClick={() => household.review(t.id)}>Move to Household</button>
                   </div>
                 ))}
                 {unscheduled.length === 0 && <div style={{ fontSize: 12, color: "var(--muted2)", fontFamily: "'DM Mono', monospace" }}>All scheduled</div>}
@@ -2125,7 +2117,7 @@ export function TasksScreen({ who }) {
                         <div key={t.id} style={{ display: "flex", alignItems: "center", gap: 6, padding: "5px 8px", borderRadius: 10, background: "var(--surface2)", fontSize: 11, color: "var(--text)" }}>
                           <span>{t.context === "phone" ? "📱" : t.context === "errand" ? "🚗" : t.context === "home" ? "🏠" : null}</span>
                           <span style={{ flex: 1, lineHeight: 1.3 }}>{t.text}</span>
-                          <button className="household-move" onClick={() => household.review([t])}>Move to Household</button>
+                          <button className="household-move" onClick={() => household.review(t.id)}>Move to Household</button>
                           <button onClick={() => unscheduleTask(t)} style={{ background: "none", border: "none", color: "var(--muted2)", fontSize: 12, cursor: "pointer", padding: 0, flexShrink: 0 }}>×</button>
                         </div>
                       ))}
@@ -2159,8 +2151,7 @@ export function TasksScreen({ who }) {
         <div style={{ padding: "0 20px", display: "flex", flexDirection: "column", gap: 2 }}>
           {active.map(t => (
             <EditableTaskRow key={t.id} task={t} onToggle={() => toggle(t)} onSave={saveTask} onDelete={deleteTask}
-              onMove={() => household.review([t])} selecting={selectingHousehold} selected={householdSelected.has(t.id)}
-              onSelect={() => setHouseholdSelected(current => { const next = new Set(current); next.has(t.id) ? next.delete(t.id) : next.add(t.id); return next; })}
+              onMove={() => household.review(t.id)}
               color="var(--sage)"
               badge={context === "all" && t.context ? t.context : null}
             />

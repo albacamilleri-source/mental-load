@@ -1,10 +1,10 @@
 # Move to Household
 
-This adds single and bulk transfers to the existing Next Actions screen. It works in the main app on phones, computers and landscape tablets. It does not add another dashboard.
+In Next Actions, choose **Move to Household** on a task in List or Scheduler. Review the title, notes and reminder, then confirm the move. To include other tasks, expand **Add more tasks** in the dialog before confirming. Open **Google account** in the same dialog to reconnect or sign out.
 
 ## Release status
 
-Implementation and local tests are complete. **Live Google OAuth, a real task transfer, Android notification delivery and MacroDroid speech have not been verified.** No production migration, function deployment or real task transfer was performed while developing this branch. Complete the setup and device checks below before treating the integration as live.
+The backend is deployed. Google sign-in and discovery of the existing Household list have been verified in production. Live transfers, Android notifications and MacroDroid announcements still need device checks.
 
 ## Integration choice
 
@@ -65,7 +65,7 @@ The new refresh token and OAuth PKCE verifier are encrypted with AES-256-GCM. On
 
    `--no-verify-jwt` is required because the browser sends this feature's opaque session, not a Supabase Auth JWT. The handler itself checks the request origin, browser-bound OAuth challenge, verified Google identity and server-side session for every protected action. Do not disable checks on other functions.
 4. Merge the reviewed frontend PR into `main`. The existing GitHub Pages workflow builds and publishes the main app. That workflow does **not** deploy Supabase functions or SQL migrations.
-5. Open **Next Actions → Connect Household**. Sign in as the configured owner, approve Tasks access, and respond to any Google approval prompt in the app. It finds exactly one existing Household list and stores its MCP identifier. Zero or multiple matches produce an error; no list is created.
+5. In **Next Actions**, choose **Move to Household** on a task, then **Connect Household** if prompted. Sign in as the configured owner, approve Tasks access, and respond to any Google approval prompt in the app. The app finds exactly one existing Household list and stores its MCP identifier. Zero or multiple matches produce an error. Signing in does not create a list or move a task.
 6. Run the live acceptance checks below before relying on spoken reminders. If necessary, keep the PR unmerged and perform the same checks from a controlled preview with the correct OAuth redirect/origin configuration.
 
 ## Transfer behavior and recovery
@@ -82,7 +82,7 @@ A short transfer UUID marker is appended to the Google task's notes. It is neces
 | Creation succeeds but storage fails | Check again; the existing Google task is verified and finalization is retried. |
 | A Google approval is pending | Reopen the task; the saved review and approval choices resume. |
 | Bulk transfer partially fails | Successful tasks leave the app; failed tasks remain, each with its own status and recovery control. |
-| Access expired or was revoked | Use **Reconnect**, sign in as the same owner, then check the existing receipt. |
+| Access expired or was revoked | Open the task's transfer dialog, use **Google account → Reconnect** or **Connect Household**, sign in as the same owner, then check the existing receipt. |
 | No match after an ambiguous request | Original stays active. Do not reset/delete the receipt to force another create. Inspect Google first; this exceptional case requires operator review. |
 | Google task changed/deleted before verification | Original stays active. Review that task manually; the app will not guess or silently discard data. |
 
