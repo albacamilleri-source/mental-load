@@ -1,11 +1,15 @@
-.household-toolbar,.household-dialog{color:var(--text);font-family:'DM Sans',sans-serif;font-size:13px;line-height:1.5}
-.household-toolbar{margin:0 20px 16px;padding:14px;border:1px solid var(--border);border-radius:12px;background:var(--surface)}
-.household-toolbar-line,.household-buttons,.household-modal-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
-.household-toolbar-line span{display:block;color:var(--muted);font-size:11px;overflow-wrap:anywhere}
-.household-toolbar button,.household-dialog button,.household-move{min-height:40px;padding:8px 12px;border:1px solid transparent;border-radius:10px;background:var(--sage);color:#fff;font:inherit;cursor:pointer}
-.household-toolbar button.secondary,.household-dialog button.secondary{background:var(--surface2);color:var(--text);border-color:var(--border)}
-.household-toolbar button.household-link{background:none;color:var(--muted);padding:4px;text-decoration:underline;font-size:11px}
-.household-toolbar button:disabled,.household-dialog button:disabled{opacity:.55;cursor:default}
+.household-dialog{color:var(--text);font-family:'DM Sans',sans-serif;font-size:13px;line-height:1.5}
+.household-buttons,.household-modal-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.household-dialog button,.household-move{min-height:40px;padding:8px 12px;border:1px solid transparent;border-radius:10px;background:var(--sage);color:#fff;font:inherit;cursor:pointer}
+.household-dialog button.secondary{background:var(--surface2);color:var(--text);border-color:var(--border)}
+.household-dialog button.household-link{background:none;color:var(--muted);padding:4px;text-decoration:underline;font-size:12px}
+.household-dialog button:disabled{opacity:.55;cursor:default}
+.household-dialog summary{cursor:pointer;padding:8px 0;font-weight:500}
+.household-account{color:var(--muted);font-size:12px;overflow-wrap:anywhere}
+.household-account .household-buttons{justify-content:flex-start}
+.household-more>div{max-height:180px;overflow:auto;overscroll-behavior:contain}
+.household-more label{cursor:pointer;overflow-wrap:anywhere}
+.household-more input{width:18px;height:18px;accent-color:var(--sage);flex-shrink:0}
 .household-overlay{position:fixed;inset:0;z-index:600;background:#18161466;display:flex;align-items:center;justify-content:center;padding:16px}
 .household-dialog{width:min(720px,100%);max-height:calc(100dvh - 32px);overflow-y:auto;background:var(--bg);border:1px solid var(--border);border-radius:16px;padding:22px;box-shadow:0 12px 50px #0003}
 .household-modal-head h2{font-family:Lora,Georgia,serif;font-size:26px;font-weight:400;margin:0}
@@ -17,5 +21,4 @@
 .household-approval fieldset{border:0;padding:0;min-width:0}.household-approval legend{margin-top:12px;font-weight:500}.household-google-message{white-space:pre-wrap;overflow-wrap:anywhere}
 .household-choice{display:flex;gap:9px;align-items:center;padding:8px 0}.household-approval input{accent-color:var(--sage)}
 .household-row-actions{display:flex;flex-wrap:wrap;align-items:center;gap:6px;justify-content:flex-end}.household-move{font-size:11px;white-space:normal;background:var(--surface2);color:var(--text);border-color:var(--border);max-width:128px}
-.household-select{width:18px;height:18px;accent-color:var(--sage);flex-shrink:0}
-@media(max-width:600px){.household-overlay{padding:8px}.household-dialog{padding:16px;max-height:calc(100dvh - 16px)}.household-date-row{grid-template-columns:1fr}.household-move{max-width:88px;padding:6px;font-size:10px}.household-toolbar-line{align-items:flex-start}.household-buttons{justify-content:flex-start}.household-modal-head h2{font-size:23px}}
+@media(max-width:600px){.household-overlay{padding:8px}.household-dialog{padding:16px;max-height:calc(100dvh - 16px)}.household-date-row{grid-template-columns:1fr}.household-move{max-width:88px;padding:6px;font-size:10px}.household-buttons{justify-content:flex-start}.household-modal-head h2{font-size:23px}}

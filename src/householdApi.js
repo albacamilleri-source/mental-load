@@ -51,9 +51,8 @@ export function finishHouseholdConnection() {
     const result = await householdRequest('complete', { code: callback.code, state: callback.state, proof });
     localStorage.setItem(SESSION, result.session);
     sessionStorage.removeItem(PROOF);
-    callback = null;
     return true;
-  })();
+  })().finally(() => { callback = null; });
   return completion;
 }
 

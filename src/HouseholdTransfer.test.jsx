@@ -1,12 +1,12 @@
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { TasksScreen } from './App';
-import { draftFromTask, householdRequest } from './householdApi';
+import { connectHousehold, draftFromTask, finishHouseholdConnection, householdRequest } from './householdApi';
 
 jest.mock('./MealPlanner', () => ({ __esModule: true, default: () => null }));
 jest.mock('./householdApi', () => ({
   ...jest.requireActual('./householdApi'), householdRequest: jest.fn(),
-  finishHouseholdConnection: async () => false, connectHousehold: jest.fn(), disconnectHousehold: jest.fn(),
+  finishHouseholdConnection: jest.fn(async () => false), connectHousehold: jest.fn(), disconnectHousehold: jest.fn(),
 }));
 const mockFrom = jest.fn();
 jest.mock('@supabase/supabase-js', () => ({ createClient: () => ({
@@ -31,12 +31,68 @@ beforeEach(() => {
   householdRequest.mockImplementation(async action => action === 'status' ? { connected: true, email: 'owner@example.test', transfers: [] } : { state: 'transferred', id: 'receipt' });
   container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container);
 });
-afterEach(async () => { await act(async () => root.unmount()); container.remove(); jest.clearAllMocks(); });
+afterEach(async () => { await act(async () => root.unmount()); container.remove(); sessionStorage.clear(); jest.clearAllMocks(); });
+
+test('only the task actions appear on the list and scheduler, with account controls inside the dialog', async () => {
+  await act(async () => root.render(<TasksScreen who="alba"/>));
+  expect(container.querySelectorAll('.household-move')).toHaveLength(2);
+  expect(container.textContent).not.toMatch(/owner@example|Select tasks|Reconnect|Sign out/);
+  expect(container.querySelector('[aria-label="Household transfers"]')).toBeNull();
+  await click(byText('Scheduler'));
+  expect(container.textContent).not.toMatch(/owner@example|Select tasks|Reconnect|Sign out/);
+  await click(byText('Move to Household'));
+  expect(modal().querySelector('.household-account').open).toBe(false);
+  await click(modal().querySelector('.household-account summary'));
+  expect(byText('Reconnect', modal())).toBeDefined();
+  expect(byText('Sign out', modal())).toBeDefined();
+  await click(byText('Close', modal()));
+  expect(modal()).toBeNull();
+  expect(container.textContent).not.toContain('owner@example');
+});
+
+test('connecting from a task returns to that task after Google sign-in without moving it', async () => {
+  householdRequest.mockRejectedValueOnce(Object.assign(new Error('Connect Household'), { status: 401 }));
+  await act(async () => root.render(<TasksScreen who="alba"/>));
+  expect(byText('Connect Household')).toBeUndefined();
+  await click(container.querySelector('[aria-label="Move Take out bins to Household"]'));
+  await click(byText('Connect Household', modal()));
+  expect(connectHousehold).toHaveBeenCalledTimes(1);
+  await act(async () => root.render(null));
+  finishHouseholdConnection.mockResolvedValueOnce(true);
+  await act(async () => root.render(<TasksScreen who="alba"/>));
+  expect(householdRequest).toHaveBeenCalledWith('destination');
+  expect(modal().querySelector('.household-task-form input').value).toBe('Take out bins');
+  expect(householdRequest.mock.calls.some(([action]) => action === 'transfer')).toBe(false);
+});
+
+test('an unfinished connection can find the list from the task dialog', async () => {
+  householdRequest.mockResolvedValueOnce({ connected: false, email: 'owner@example.test' })
+    .mockResolvedValueOnce({ connected: true, email: 'owner@example.test' });
+  await act(async () => root.render(<TasksScreen who="alba"/>));
+  await click(container.querySelector('[aria-label="Move Water plants to Household"]'));
+  await click(byText('Find Household list', modal()));
+  expect(byText('Move task to Household', modal()).disabled).toBe(false);
+});
+
+test('opening a task during connection loading restores its pending transfer before any new move is offered', async () => {
+  let resolveStatus;
+  householdRequest.mockImplementationOnce(() => new Promise(resolve => { resolveStatus = resolve; }));
+  await act(async () => root.render(<TasksScreen who="alba"/>));
+  await click(container.querySelector('[aria-label="Move Water plants to Household"]'));
+  expect(byText('Move task to Household', modal())).toBeUndefined();
+  await act(async () => resolveStatus({ connected: true, transfers: [
+    { source_id: 'one', id: 'existing', state: 'uncertain', draft: { ...draftFromTask(rows[0]), title: 'Water herbs' } },
+  ] }));
+  expect(modal().querySelector('.household-task-form input').value).toBe('Water herbs');
+  await click(byText('Check task 1 transfer', modal()));
+  expect(householdRequest).toHaveBeenCalledWith('retry', { id: 'existing', choices: undefined });
+  expect(householdRequest.mock.calls.some(([action]) => action === 'transfer')).toBe(false);
+});
 
 test('individual transfer previews task fields and removes only verified successes without completion writes', async () => {
   await act(async () => root.render(<TasksScreen who="alba"/>));
   await click(container.querySelector('[aria-label="Move Water plants to Household"]'));
-  expect(modal().querySelector('input').value).toBe('Water plants');
+  expect(modal().querySelector('.household-task-form input').value).toBe('Water plants');
   expect(modal().querySelector('textarea').value).toBe('Kitchen');
   expect(modal().querySelector('input[type=date]').value).toBe('2027-01-15');
   expect(modal().querySelector('input[type=time]').value).toBe('');
@@ -44,6 +100,7 @@ test('individual transfer previews task fields and removes only verified success
   expect(householdRequest).toHaveBeenCalledWith('transfer', { sourceId: 'one', draft: { title: 'Water plants', notes: 'Kitchen', scheduledDate: '2027-01-15', scheduledTime: '' } });
   expect(container.querySelector('[aria-label="Complete Water plants"]')).toBeNull();
   expect(container.querySelector('[aria-label="Complete Take out bins"]')).not.toBeNull();
+  expect(modal().textContent).toContain('1 task moved to Household');
   expect(writes).toEqual([]);
 });
 
@@ -53,9 +110,9 @@ test('bulk transfers keep failed tasks active and show an independent recovery a
     return data.sourceId === 'one' ? { state: 'transferred', id: 'a' } : { state: 'uncertain', id: 'b', error: 'Connection interrupted' };
   });
   await act(async () => root.render(<TasksScreen who="alba"/>));
-  await click(byText('Select tasks'));
-  for (const checkbox of container.querySelectorAll('.household-select')) await click(checkbox);
-  await click(byText('Move selected (2)'));
+  await click(container.querySelector('[aria-label="Move Water plants to Household"]'));
+  await click(modal().querySelector('.household-more summary'));
+  await click(modal().querySelector('input[type=checkbox]'));
   await click(byText('Move tasks to Household', modal()));
   expect(container.querySelector('[aria-label="Complete Water plants"]')).toBeNull();
   expect(container.querySelector('[aria-label="Complete Take out bins"]')).not.toBeNull();
