@@ -68,3 +68,27 @@ test('a saved Kitchen link opens Today in the normal app and keeps planner navig
   expect(container.querySelector('[data-testid="planner"]')).not.toBeNull();
   expect(window.location.hash).toBe('#meal-planner');
 });
+
+test.each(['alba', 'josh'])('Today for %s keeps the meeting agenda without daily routines', async who => {
+  window.history.replaceState({}, '', '/');
+  localStorage.setItem('hb_who', who);
+  localStorage.setItem('hb_meeting_date', new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Malta' }));
+  global.fetch.mockResolvedValue({ json: async () => ({}) });
+
+  await act(async () => root.render(<App />));
+  const text = container.textContent;
+  expect(text).toContain('Alba & Josh Weekly');
+  expect(text).not.toMatch(/☀ Morning|◷ Post-work|☾ Evening|Morning Routine|Evening Shutdown|Nothing assigned yet/);
+  expect(text).not.toContain('Get notified when Alba assigns you tasks');
+  expect(text.includes('Connect Google Calendar')).toBe(who === 'alba');
+});
+
+test('Edit Lists retains weekly, monthly and planning sections without daily routines', async () => {
+  await act(async () => root.render(<App />));
+  await act(async () => sidebarButton('Edit Lists').click());
+
+  expect(container.textContent).not.toMatch(/Morning Routine|Post-work Routine|After Dinner/);
+  for (const section of ['History', 'Weekly Admin', 'Weekly Rooms', 'Monthly Tasks', 'Plan Events', 'Josh Meeting Agenda']) {
+    expect(container.textContent).toContain(section);
+  }
+});

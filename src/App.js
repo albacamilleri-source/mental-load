@@ -41,53 +41,6 @@ const GCAL_REDIRECT_URI = "https://mental-load.app";
 const GCAL_EDGE_FN      = "https://qvibdnrfywisvfsqgqux.supabase.co/functions/v1/gcal-auth";
 const GCAL_APP_SECRET   = "ml-alba-2026";
 
-// ─── PUSH NOTIFICATIONS ───────────────────────────────────────────────────────
-const PUSH_EDGE_FN     = "https://qvibdnrfywisvfsqgqux.supabase.co/functions/v1/push-notify";
-const VAPID_PUBLIC_KEY = "BI1EoEJUUW-AInYBCb19XuRUUZO_1YkxWqp6JAw_UnqLiam0arV05Y30sDZDh50zPK6AUhKzeEKMMQPx2n4Dqho";
-
-function urlBase64ToUint8Array(base64String) {
-  const padding = "=".repeat((4 - base64String.length % 4) % 4);
-  const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
-  const rawData = window.atob(base64);
-  return Uint8Array.from([...rawData].map(c => c.charCodeAt(0)));
-}
-
-async function registerPushForJosh() {
-  if (!("serviceWorker" in navigator) || !("PushManager" in window)) return false;
-  try {
-    const reg = await navigator.serviceWorker.register("/sw.js");
-    await navigator.serviceWorker.ready;
-    const permission = await Notification.requestPermission();
-    if (permission !== "granted") return false;
-    const subscription = await reg.pushManager.subscribe({
-      userVisibleOnly: true,
-      applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY),
-    });
-    await fetch(PUSH_EDGE_FN, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "Authorization": `Bearer ${SUPABASE_ANON}` },
-      body: JSON.stringify({ action: "save", subscription, secret: GCAL_APP_SECRET }),
-    });
-    localStorage.setItem("push_registered_josh", "1");
-    return true;
-  } catch (e) {
-    console.error("Push registration failed:", e);
-    return false;
-  }
-}
-
-async function notifyJosh(taskText) {
-  try {
-    await fetch(PUSH_EDGE_FN, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "Authorization": `Bearer ${SUPABASE_ANON}` },
-      body: JSON.stringify({ action: "notify", taskText, secret: GCAL_APP_SECRET }),
-    });
-  } catch (e) {
-    console.error("Push notify failed:", e);
-  }
-}
-
 let _gcalToken = null;
 const getGCalToken = () => _gcalToken;
 const setGCalToken = (t) => { _gcalToken = t; };
@@ -389,7 +342,6 @@ const GlobalStyles = () => {
         /* ── Semantic product colors ── */
         --sage:     #7C9E8A;
         --morning:  #C4A882;
-        --post-work: #8B9674;
         --evening:  #4A7D8A;
         --chores:   #7C9E8A;
         --admin:    #7A6AA8;
@@ -1053,66 +1005,21 @@ function TodayMeetingAgenda() {
   );
 }
 
-const DAILY_ROUTINES = [
-  { key: "morning", label: "☀ Morning", title: "Morning Routine", color: "var(--morning)" },
-  { key: "post_work", label: "◷ Post-work", title: "Post-work Routine", color: "var(--post-work)" },
-  { key: "evening", label: "☾ Evening", title: "Evening Shutdown", color: "var(--evening)" },
-];
-
 function TodayScreen({ who }) {
-  const [tasks, setTasks] = useState([]);
-  const [completions, setCompletions] = useState(new Set());
-  const [delegations, setDelegations] = useState(new Set()); // task_ids delegated to Josh today
-  const [tab, setTab] = useState("morning");
-  const [loading, setLoading] = useState(true);
   const [todayPlans, setTodayPlans] = useState([]);
   const [plansLoading, setPlansLoading] = useState(true);
   const [planCompletionError, setPlanCompletionError] = useState("");
   const completingPlanIdsRef = useRef(new Set());
   const weather = useWeather();
 
-  const pKey = dailyKey();
-  const activeRoutine = DAILY_ROUTINES.find(routine => routine.key === tab);
-  const color = activeRoutine.color;
-
   // Meeting date from localStorage
   const meetingDate = localStorage.getItem("hb_meeting_date") || "";
-  const todayISO = new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Malta" });
+  const todayISO = dailyKey();
   const meetingIsToday = meetingDate === todayISO;
 
+  // Only Alba's Today view includes personal plans.
   useEffect(() => {
-    const load = async () => {
-      setLoading(true);
-      const [{ data: t }, { data: c }, { data: d }] = await Promise.all([
-        sb.from("routine_tasks").select("*").in("type", DAILY_ROUTINES.map(routine => routine.key)).order("sort_order"),
-        sb.from("routine_completions").select("task_id").eq("period_key", pKey),
-        sb.from("routine_delegations").select("task_id").eq("period_key", pKey),
-      ]);
-      setTasks(t || []);
-      setCompletions(new Set((c || []).map(r => r.task_id)));
-      setDelegations(new Set((d || []).map(r => r.task_id)));
-      setLoading(false);
-    };
-    load();
-
-    const sub = sb.channel("today_completions")
-      .on("postgres_changes", { event: "*", schema: "public", table: "routine_completions" }, () => {
-        sb.from("routine_completions").select("task_id").eq("period_key", pKey).then(({ data }) => {
-          setCompletions(new Set((data || []).map(r => r.task_id)));
-        });
-      })
-      .on("postgres_changes", { event: "*", schema: "public", table: "routine_delegations" }, () => {
-        sb.from("routine_delegations").select("task_id").eq("period_key", pKey).then(({ data }) => {
-          setDelegations(new Set((data || []).map(r => r.task_id)));
-        });
-      })
-      .subscribe();
-
-    return () => sb.removeChannel(sub);
-  }, [pKey]);
-
-  // Load today's plans: next actions due today + dated monthly tasks due today
-  useEffect(() => {
+    if (who !== "alba") return;
     const loadPlans = async () => {
       setPlansLoading(true);
       const { data: actions } = await sb.from("next_actions")
@@ -1131,7 +1038,7 @@ function TodayScreen({ who }) {
       .on("postgres_changes", { event: "*", schema: "public", table: "next_actions" }, loadPlans)
       .subscribe();
     return () => sb.removeChannel(sub);
-  }, [todayISO]);
+  }, [todayISO, who]);
 
   const completeTodayPlan = async (task) => {
     if (completingPlanIdsRef.current.has(task.id)) return true;
@@ -1154,47 +1061,8 @@ function TodayScreen({ who }) {
     return true;
   };
 
-  const toggle = async (taskId) => {
-    const done = completions.has(taskId);
-    if (done) {
-      await sb.from("routine_completions").delete().eq("task_id", taskId).eq("period_key", pKey);
-      setCompletions(s => { const n = new Set(s); n.delete(taskId); return n; });
-    } else {
-      await sb.from("routine_completions").upsert({ task_id: taskId, period_key: pKey, completed_by: who });
-      setCompletions(s => new Set([...s, taskId]));
-    }
-  };
-
-  const toggleSub = async (taskId, subIndex, subKey, totalSubs) => {
-    haptic(8);
-    const done = completions.has(subKey);
-    if (done) {
-      await sb.from("routine_completions").delete().eq("task_id", subKey).eq("period_key", pKey);
-      await sb.from("routine_completions").delete().eq("task_id", taskId).eq("period_key", pKey);
-      setCompletions(s => { const n = new Set(s); n.delete(subKey); n.delete(taskId); return n; });
-    } else {
-      await sb.from("routine_completions").upsert({ task_id: subKey, period_key: pKey, completed_by: who });
-      const newSet = new Set([...completions, subKey]);
-      const allDone = Array.from({ length: totalSubs }, (_, i) => `${taskId}:${i}`).every(k => newSet.has(k));
-      if (allDone) {
-        await sb.from("routine_completions").upsert({ task_id: taskId, period_key: pKey, completed_by: who });
-        newSet.add(taskId);
-      }
-      setCompletions(newSet);
-    }
-  };
-
-
-  const visible = tasks.filter(t => {
-    if (t.type !== tab) return false;
-    if (who === "josh") return delegations.has(t.id);
-    return true;
-  });
-  const doneCount = visible.filter(t => completions.has(t.id)).length;
   const hour = new Date().getHours();
   const greeting = hour < 12 ? "Morning" : hour < 18 ? "Afternoon" : "Evening";
-
-  const TABS = DAILY_ROUTINES;
 
   return (
     <div style={{ padding: "0 0 100px" }}>
@@ -1205,103 +1073,11 @@ function TodayScreen({ who }) {
 
       <WeatherStrip weather={weather} />
 
-      {who === "josh" ? (
-        // ── Josh view: daily routines stacked, no tabs, no suggested, no calendar ──
-        <div style={{ padding: "16px 0 0" }}>
-          {DAILY_ROUTINES.map(({ key: routineType, label, color: routineColor }) => {
-            const routineTasks = tasks.filter(t => t.type === routineType && delegations.has(t.id));
-            const routineDone = routineTasks.filter(t => completions.has(t.id)).length;
-            return (
-              <div key={routineType} style={{ marginBottom: 28 }}>
-                <div style={{ padding: "0 20px 10px" }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 7 }}>
-                    <span style={{ fontSize: 10, fontFamily: "'DM Mono', monospace", color: routineColor, textTransform: "uppercase", letterSpacing: "0.22em" }}>{label}</span>
-                    <span style={{ fontSize: 10, fontFamily: "'DM Mono', monospace", color: "var(--muted)" }}>{routineDone}/{routineTasks.length}</span>
-                  </div>
-                  <Bar done={routineDone} total={routineTasks.length} color={routineColor} />
-                  {routineDone === routineTasks.length && routineTasks.length > 0 && (
-                    <div style={{ marginTop: 10, padding: "10px 16px", background: `${routineColor}12`, borderRadius: 10, color: routineColor, border: `1px solid ${routineColor}22`, fontStyle: "italic", fontFamily: "'Lora', serif", fontSize: 16 }}>off—loaded.</div>
-                  )}
-                </div>
-                {loading ? <SkeletonCard rows={3} /> : (
-                  <div style={{ padding: "0 20px", display: "flex", flexDirection: "column", gap: 2 }}>
-                    {routineTasks.length === 0 ? (
-                      <div style={{ fontSize: 12, color: "var(--muted2)", fontFamily: "'DM Mono', monospace", padding: "8px 0" }}>Nothing assigned yet</div>
-                    ) : routineTasks.map(t => (
-                      <TaskRow key={t.id} text={t.text} done={completions.has(t.id)} onToggle={() => toggle(t.id)} color={routineColor} sub={t.sub_items} taskId={t.id} subCompletions={completions} onSubToggle={toggleSub} />
-                    ))}
-                  </div>
-                )}
-              </div>
-            );
-          })}
-          {meetingIsToday && <div style={{ padding: "0 20px" }}><TodayMeetingAgenda /></div>}
-        </div>
-      ) : (
-        // ── Alba view: tabs + full today ──
-        <>
-          <div style={{ padding: "0 20px 0", borderBottom: "1px solid var(--border)", display: "flex", gap: 0, marginBottom: 0 }}>
-            {TABS.map(t => (
-              <button key={t.key} onClick={() => setTab(t.key)} style={{
-                flex: 1, padding: "11px 4px 10px", background: "none", border: "none", outline: "none",
-                color: tab === t.key ? "var(--text)" : "var(--muted2)",
-                fontSize: 13, fontWeight: tab === t.key ? 500 : 400,
-                position: "relative", transition: "color 0.18s",
-                borderBottom: `2px solid ${tab === t.key ? t.color : "transparent"}`,
-                marginBottom: "-1px",
-              }}>{t.label}</button>
-            ))}
-          </div>
-          <div style={{ height: 16 }} />
-
-          {activeRoutine && (<>
-            <div style={{ padding: "0 20px 14px" }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 7 }}>
-                <span style={{ fontSize: 10, fontFamily: "'DM Mono', monospace", color, textTransform: "uppercase", letterSpacing: "0.22em" }}>{activeRoutine.title}</span>
-                <span style={{ fontSize: 10, fontFamily: "'DM Mono', monospace", color: "var(--muted)" }}>{doneCount}/{visible.length}</span>
-              </div>
-              <Bar done={doneCount} total={visible.length} color={color} />
-              {doneCount === visible.length && visible.length > 0 && (
-                <div style={{ marginTop: 10, padding: "10px 16px", background: `${color}12`, borderRadius: 10, color, border: `1px solid ${color}22`, fontStyle: "italic", fontFamily: "'Lora', serif", fontSize: 16 }}>off—loaded.</div>
-              )}
-            </div>
-            {loading ? <SkeletonCard rows={3} /> : (
-              <div style={{ padding: "0 20px", display: "flex", flexDirection: "column", gap: 2 }}>
-                {visible.length === 0 && <div style={{ fontSize: 12, color: "var(--muted2)", padding: "8px 0" }}>No tasks yet. Add them in Edit Lists.</div>}
-                {visible.map(t => (
-                  <div key={t.id} style={{ position: "relative" }}>
-                    <TaskRow text={t.text} done={completions.has(t.id)} onToggle={() => toggle(t.id)} color={color} sub={t.sub_items} taskId={t.id} subCompletions={completions} onSubToggle={toggleSub} />
-                    {!completions.has(t.id) && (
-                      <button onClick={async () => {
-                        const isAssigned = delegations.has(t.id);
-                        if (isAssigned) {
-                          await sb.from("routine_delegations").delete().eq("task_id", t.id).eq("period_key", pKey);
-                          setDelegations(s => { const n = new Set(s); n.delete(t.id); return n; });
-                        } else {
-                          await sb.from("routine_delegations").upsert({ task_id: t.id, period_key: pKey });
-                          setDelegations(s => new Set([...s, t.id]));
-                          notifyJosh(t.text);
-                        }
-                      }} style={{
-                        position: "absolute", right: 10, top: "50%", transform: "translateY(-50%)",
-                        background: delegations.has(t.id) ? "var(--josh)" : "var(--surface2)",
-                        border: "none", borderRadius: 999, padding: "3px 9px",
-                        fontSize: 9, fontFamily: "'DM Mono', monospace", letterSpacing: "0.18em",
-                        color: delegations.has(t.id) ? "#fff" : "var(--muted)",
-                        cursor: "pointer", transition: "all 0.18s", zIndex: 2,
-                      }}>
-                        {delegations.has(t.id) ? "J ✓" : "→J"}
-                      </button>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
-          </>)}
-
-          <div style={{ padding: "28px 20px 0" }}>
-            {meetingIsToday && <TodayMeetingAgenda />}
-            {who === "alba" && !plansLoading && todayPlans.length > 0 && (
+      <div style={{ padding: "0 20px" }}>
+        {meetingIsToday && <TodayMeetingAgenda />}
+        {who === "alba" && (
+          <>
+            {!plansLoading && todayPlans.length > 0 && (
               <div style={{ marginBottom: 20 }}>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
                   <span style={{ fontSize: 10, fontFamily: "'DM Mono', monospace", color: "var(--planning)", textTransform: "uppercase", letterSpacing: "0.22em", fontWeight: 400 }}>Due Today</span>
@@ -1334,9 +1110,9 @@ function TodayScreen({ who }) {
               </div>
               <TodayCalendarTab />
             </div>
-          </div>
-        </>
-      )}
+          </>
+        )}
+      </div>
     </div>
   );
 }
@@ -2841,9 +2617,6 @@ function EditSection({ title, color, items, onAdd, onRemove, onEdit, placeholder
 }
 
 function EditScreen({ onBack }) {
-  const [morningTasks, setMorningTasks] = useState([]);
-  const [postWorkTasks, setPostWorkTasks] = useState([]);
-  const [eveningTasks, setEveningTasks] = useState([]);
   const [weeklyOther, setWeeklyOther] = useState([]);
   const [monthlyTasks, setMonthlyTasks] = useState([]);
   const [rooms, setRooms] = useState([]);
@@ -2855,16 +2628,13 @@ function EditScreen({ onBack }) {
   useEffect(() => {
     const load = async () => {
       const [{ data }, { data: planData }, { data: agendaData }] = await Promise.all([
-        sb.from("routine_tasks").select("*").order("sort_order"),
+        sb.from("routine_tasks").select("*").in("type", ["weekly_other", "weekly_room", "monthly"]).order("sort_order"),
         sb.from("planning_events").select("*").order("trigger_month"),
         sb.from("josh_meeting_items").select("*").order("sort_order"),
       ]);
       if (planData) setPlanEvents(planData);
       if (agendaData) setAgenda(agendaData.map(a => a.text));
       if (data) {
-        setMorningTasks(data.filter(t => t.type === "morning"));
-        setPostWorkTasks(data.filter(t => t.type === "post_work"));
-        setEveningTasks(data.filter(t => t.type === "evening"));
         setWeeklyOther(data.filter(t => t.type === "weekly_other"));
         setMonthlyTasks(data.filter(t => t.type === "monthly"));
         // Group room tasks by room
@@ -2896,9 +2666,6 @@ function EditScreen({ onBack }) {
   };
 
   const sections = [
-    { key: "morning", label: "Morning Routine", color: "var(--morning)" },
-    { key: "post_work", label: "Post-work Routine", color: "var(--post-work)" },
-    { key: "evening", label: "After Dinner", color: "var(--evening)" },
     { key: "weekly_other", label: "Weekly Admin", color: "var(--admin)" },
     { key: "monthly", label: "Monthly Tasks", color: "var(--planning)" },
     { key: "rooms", label: "Weekly Rooms", color: "var(--chores)" },
@@ -2907,9 +2674,6 @@ function EditScreen({ onBack }) {
   ];
 
   const getItems = (key) => {
-    if (key === "morning") return morningTasks;
-    if (key === "post_work") return postWorkTasks;
-    if (key === "evening") return eveningTasks;
     if (key === "weekly_other") return weeklyOther;
     if (key === "monthly") return monthlyTasks;
     if (key === "rooms") return rooms;
@@ -2919,16 +2683,7 @@ function EditScreen({ onBack }) {
   };
 
   const handleAdd = async (key, text, extra) => {
-    if (key === "morning") {
-      const data = await addRoutineTask("morning", text, morningTasks.length + 1);
-      if (data) setMorningTasks(ts => [...ts, data]);
-    } else if (key === "post_work") {
-      const data = await addRoutineTask("post_work", text, postWorkTasks.length + 1);
-      if (data) setPostWorkTasks(ts => [...ts, data]);
-    } else if (key === "evening") {
-      const data = await addRoutineTask("evening", text, eveningTasks.length + 1);
-      if (data) setEveningTasks(ts => [...ts, data]);
-    } else if (key === "weekly_other") {
+    if (key === "weekly_other") {
       const data = await addRoutineTask("weekly_other", text, weeklyOther.length + 1);
       if (data) setWeeklyOther(ts => [...ts, data]);
     } else if (key === "monthly") {
@@ -2969,16 +2724,7 @@ function EditScreen({ onBack }) {
   };
 
   const handleRemove = async (key, idx) => {
-    if (key === "morning") {
-      await removeRoutineTask(morningTasks[idx].id);
-      setMorningTasks(ts => ts.filter((_, i) => i !== idx));
-    } else if (key === "post_work") {
-      await removeRoutineTask(postWorkTasks[idx].id);
-      setPostWorkTasks(ts => ts.filter((_, i) => i !== idx));
-    } else if (key === "evening") {
-      await removeRoutineTask(eveningTasks[idx].id);
-      setEveningTasks(ts => ts.filter((_, i) => i !== idx));
-    } else if (key === "weekly_other") {
+    if (key === "weekly_other") {
       await removeRoutineTask(weeklyOther[idx].id);
       setWeeklyOther(ts => ts.filter((_, i) => i !== idx));
     } else if (key === "monthly") {
@@ -2997,16 +2743,7 @@ function EditScreen({ onBack }) {
 
   const handleEdit = async (key, idx, text, extra) => {
     const update = (setter, arr) => setter(arr.map((item, i) => i === idx ? (typeof item === "string" ? text : { ...item, text, ...extra }) : item));
-    if (key === "morning") {
-      await sb.from("routine_tasks").update({ text }).eq("id", morningTasks[idx].id);
-      update(setMorningTasks, morningTasks);
-    } else if (key === "post_work") {
-      await sb.from("routine_tasks").update({ text }).eq("id", postWorkTasks[idx].id);
-      update(setPostWorkTasks, postWorkTasks);
-    } else if (key === "evening") {
-      await sb.from("routine_tasks").update({ text }).eq("id", eveningTasks[idx].id);
-      update(setEveningTasks, eveningTasks);
-    } else if (key === "weekly_other") {
+    if (key === "weekly_other") {
       await sb.from("routine_tasks").update({ text }).eq("id", weeklyOther[idx].id);
       update(setWeeklyOther, weeklyOther);
     } else if (key === "monthly") {
@@ -3226,7 +2963,7 @@ function TodayCalendarTab() {
     <div style={{ padding: "0 20px" }}>
       <div style={{ padding: "20px", borderRadius: 14, background: "var(--surface)", border: "1px solid var(--border)", textAlign: "center" }}>
         <div style={{ fontSize: 14, color: "var(--text)", marginBottom: 8 }}>Connect Google Calendar</div>
-        <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 16 }}>See today's events alongside your routines</div>
+        <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 16 }}>See today's events alongside your tasks.</div>
         <button onClick={signIn} disabled={authLoading} style={{
           padding: "10px 24px", background: "var(--planning)", border: "none", borderRadius: 10,
           color: "#fff", fontSize: 13, fontWeight: 500,
@@ -4137,7 +3874,6 @@ function AppInner() {
   const [mealPlannerDirty, setMealPlannerDirty] = useState(false);
   const [slideDir, setSlideDir] = useState("left");
   const [editing, setEditing] = useState(false);
-  const [showPushPrompt, setShowPushPrompt] = useState(false);
   const isDesktop = typeof window !== "undefined" && window.innerWidth >= 768;
   const [desktop, setDesktop] = useState(isDesktop);
 
@@ -4186,12 +3922,6 @@ function AppInner() {
     window.addEventListener("resize", handler);
     return () => window.removeEventListener("resize", handler);
   }, []);
-
-  useEffect(() => {
-    if (who === "josh" && !localStorage.getItem("push_registered_josh")) {
-      setShowPushPrompt(true);
-    }
-  }, [who]);
 
   useEffect(() => {
     if (who) runPlanRollover();
@@ -4312,25 +4042,6 @@ function AppInner() {
             transition: "color 0.18s",
           }}>
             {refreshing ? "refreshing…" : pullY >= PULL_THRESHOLD ? "↑ release" : "↓ pull to refresh"}
-          </div>
-        </div>
-      )}
-
-      {/* Push notification prompt for Josh */}
-      {showPushPrompt && who === "josh" && (
-        <div style={{ position: "fixed", bottom: 90, left: 0, right: 0, zIndex: 300, padding: "0 16px" }}>
-          <div style={{ background: "var(--text)", borderRadius: 16, padding: "14px 16px", display: "flex", alignItems: "center", gap: 12, boxShadow: "0 4px 20px rgba(28,26,24,0.25)" }}>
-            <div style={{ flex: 1 }}>
-              <div style={{ fontFamily: "'Lora', Georgia, serif", fontSize: 14, color: "var(--bg)", marginBottom: 2 }}>Enable notifications</div>
-              <div style={{ fontFamily: "'DM Mono', monospace", fontSize: 9, letterSpacing: "0.18em", color: "var(--muted2)" }}>Get notified when Alba assigns you tasks</div>
-            </div>
-            <button onClick={async () => {
-              const ok = await registerPushForJosh();
-              if (ok) setShowPushPrompt(false);
-            }} style={{ background: "var(--sage)", border: "none", borderRadius: 10, padding: "8px 16px", color: "#fff", fontSize: 12, fontFamily: "'DM Mono', monospace", letterSpacing: "0.1em", cursor: "pointer", flexShrink: 0 }}>
-              Allow
-            </button>
-            <button onClick={() => { setShowPushPrompt(false); localStorage.setItem("push_registered_josh", "dismissed"); }} style={{ background: "none", border: "none", color: "var(--muted)", fontSize: 18, cursor: "pointer", padding: "0 4px" }}>×</button>
           </div>
         </div>
       )}
